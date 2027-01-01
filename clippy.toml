@@ -1,0 +1,6 @@
+# A panic inside a test is just a failed test, so the "never panic" lints
+# from Cargo.toml are relaxed for test code only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

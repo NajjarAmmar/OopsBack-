@@ -1,0 +1,26 @@
+[package]
+name = "oopsback-cli"
+description = "The oopsback command-line tool."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The command people type is `oopsback`, not `oopsback-cli`.
+[[bin]]
+name = "oopsback"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The cli is the only crate that connects the feature crates together.
+oopsback-core.workspace = true
+oopsback-search.workspace = true
+oopsback-dedupe.workspace = true
+oopsback-cleanup.workspace = true
+oopsback-recovery.workspace = true
+# Parses command-line arguments and writes --help for us. Chosen because
+# hand-written parsing is easy to get wrong and clap is the standard choice.
+clap.workspace = true

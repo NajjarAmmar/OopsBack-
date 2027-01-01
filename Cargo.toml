@@ -1,0 +1,39 @@
+[workspace]
+# Resolver 3 is the default for edition 2024; stated so it is never a surprise.
+resolver = "3"
+members = ["crates/*"]
+
+# Shared by every crate through `version.workspace = true` etc.,
+# so the values are changed in one place only.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+# Licence not decided yet (see docs/ROADMAP.md). `publish = false` stops an
+# accidental upload to crates.io before that decision is made.
+publish = false
+
+[workspace.dependencies]
+# Internal crates. Feature crates may depend only on core; only cli uses the rest.
+oopsback-core = { path = "crates/core" }
+oopsback-search = { path = "crates/search" }
+oopsback-dedupe = { path = "crates/dedupe" }
+oopsback-cleanup = { path = "crates/cleanup" }
+oopsback-recovery = { path = "crates/recovery" }
+
+# External crates. Each one must be justified in CLAUDE.md before it is added.
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+# Forbid (not just deny) so no crate can switch it back on with #[allow].
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# These all turn into a panic on unexpected input. Disk data is untrusted,
+# so outside tests we return an Error instead. CI treats warnings as errors.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+todo = "warn"
+unimplemented = "warn"

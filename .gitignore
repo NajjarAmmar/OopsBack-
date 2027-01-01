@@ -1,0 +1,17 @@
+# Build output
+/target
+
+# Disk images can contain someone's private files. Never commit them;
+# tests build their own tiny images in temp folders.
+*.img
+*.iso
+*.vhd
+*.vhdx
+*.dd
+*.e01
+
+# Editor and OS clutter
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

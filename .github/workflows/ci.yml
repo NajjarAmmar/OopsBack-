@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# The checks only need to read the code, so the token gets nothing more.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Format, lint and test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # Pinned to a full commit SHA because a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step talks to GitHub, so do not leave the token on disk.
+          persist-credentials: false
+
+      # With no version given, rustup installs what rust-toolchain.toml asks for.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Show versions
+        run: rustc -vV
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      # --locked fails if Cargo.lock is out of date instead of changing it.
+      - name: Clippy, warnings are errors
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
