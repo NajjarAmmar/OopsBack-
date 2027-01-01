@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+mod dupes;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -38,11 +40,18 @@ enum Command {
         #[arg(long)]
         max_size: Option<u64>,
     },
-    /// Find identical files (not implemented yet)
+    /// Find identical files. Only reads: never deletes, moves or changes anything
+    #[command(after_help = dupes::EXIT_CODES)]
     Dupes {
-        /// Folders to look in
+        /// Folders to look in, including everything below them
         #[arg(required = true)]
         folders: Vec<PathBuf>,
+        /// Ignore files smaller than this; 0 includes empty files
+        #[arg(long, value_name = "BYTES", default_value_t = 1)]
+        min_size: u64,
+        /// Print JSON for other programs instead of text
+        #[arg(long)]
+        json: bool,
     },
     /// Safely delete a file and its other copies, using the Recycle Bin (not implemented yet)
     Clean {
@@ -60,8 +69,13 @@ enum Command {
     },
 }
 
-fn run(command: Command) -> Result<(), Error> {
+fn run(command: Command) -> Result<ExitCode, Error> {
     match command {
+        Command::Dupes {
+            folders,
+            min_size,
+            json,
+        } => return dupes::run(&folders, min_size, json),
         Command::Search {
             root,
             name,
@@ -78,18 +92,18 @@ fn run(command: Command) -> Result<(), Error> {
             };
             oopsback_search::search(&root, &query).map(|_| ())
         }
-        Command::Dupes { folders } => oopsback_dedupe::find_duplicates(&folders).map(|_| ()),
         Command::Clean { file } => oopsback_cleanup::remove_file_and_copies(&file),
         Command::Recover { source, output } => {
             oopsback_recovery::recover_deleted_files(&source, &output)
         }
     }
+    .map(|()| ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli.command) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             eprintln!("oopsback: {err}");
             ExitCode::FAILURE
@@ -102,23 +116,22 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
 
-    const COMMANDS: [&str; 4] = ["search", "dupes", "clean", "recover"];
+    const UNFINISHED: [&str; 3] = ["search", "clean", "recover"];
 
     #[test]
     fn help_lists_every_planned_command() {
         let help = Cli::command().render_help().to_string();
-        for name in COMMANDS {
+        for name in UNFINISHED.iter().chain(&["dupes"]) {
             assert!(help.contains(name), "--help is missing `{name}`:\n{help}");
         }
         assert!(help.contains("not implemented yet"));
     }
 
     #[test]
-    fn every_command_reports_not_implemented() {
+    fn every_unfinished_command_reports_not_implemented() {
         // Paths are only parsed, never opened: the stubs do not touch the disk.
-        let cases: [&[&str]; 4] = [
+        let cases: [&[&str]; 3] = [
             &["oopsback", "search", r"C:\Users\test"],
-            &["oopsback", "dupes", r"C:\Users\test"],
             &["oopsback", "clean", r"C:\Users\test\a.txt"],
             &[
                 "oopsback",
@@ -129,7 +142,7 @@ mod tests {
                 r"C:\Recovered",
             ],
         ];
-        for (args, name) in cases.iter().zip(COMMANDS) {
+        for (args, name) in cases.iter().zip(UNFINISHED) {
             let cli = Cli::try_parse_from(*args).unwrap();
             let err = run(cli.command).unwrap_err();
             assert_eq!(err, Error::NotImplemented(name));

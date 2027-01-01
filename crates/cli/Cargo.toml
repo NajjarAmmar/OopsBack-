@@ -24,3 +24,10 @@ oopsback-recovery.workspace = true
 # Parses command-line arguments and writes --help for us. Chosen because
 # hand-written parsing is easy to get wrong and clap is the standard choice.
 clap.workspace = true
+# Writes --json output. File names can hold quotes and backslashes, and
+# escaping them by hand is easy to get wrong.
+serde_json.workspace = true
+
+[dev-dependencies]
+# Temp folders that are removed even when a test fails.
+tempfile.workspace = true
