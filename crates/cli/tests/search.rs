@@ -1,5 +1,8 @@
 //! Runs the real `oopsback search` on a temp folder.
 
+// Tests may delete their own files. See clippy.toml.
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 use std::process::Command;
 

@@ -1,9 +1,9 @@
 # OopsBack: rules for working on this code
 
-OopsBack is a Windows tool to search for files, find duplicates, delete copies
+OopsBack is a Windows tool to search for files, find duplicates, remove copies
 safely, and recover deleted files from USB drives and SD cards. Search
-and the duplicate finder work. Cleanup shows a preview; real
-recycling is built but switched off. See
+and the duplicate finder work. Cleanup moves copies into
+quarantine and never deletes. See
 `docs/ROADMAP.md` for what comes next.
 
 Owner and author: Ammar Najjar.
@@ -53,23 +53,23 @@ catch every form, so these rules apply even when a command is not blocked.
 - Add a dependency only when it is needed now, and list it below with the reason.
 - Never weaken, skip or delete a test to make it pass. A test that cannot run on
   this computer prints SKIPPED, and fails when `CI` is set.
-- Files may only ever go to the Recycle Bin, never be deleted for good. The
-  `recycle-bin` feature that allows this is off by default. Only the owner decides
-  to turn it on: see G6 in `docs/THREAT_MODEL.md`.
-- Never run the ignored Recycle Bin test without the owner's approval. Never empty
-  the bin or touch other files in it.
-- Never change the `trash` version without reading its new source.
+- No code may permanently delete, overwrite or copy a user's file. `clippy.toml` bans
+  the functions that do. Only tests may allow them, for files they made themselves.
+- Files only move by `renamore::rename_exclusive`, in `crates/cleanup/src/quarantine.rs`:
+  see `docs/adr/0002-quarantine.md`. Never change the `renamore` version without
+  reading its new source.
+- People will have files in quarantine. Never change the format of `record.json` or
+  the folder layout in a way that old items cannot be restored.
 
 ## Commands
 
-CI runs the last four, so run them before saying a change is done.
+CI runs the last three, so run them before saying a change is done.
 
 ```powershell
 cargo build --workspace
 cargo run -p oopsback-cli -- --help
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
@@ -83,7 +83,7 @@ cargo test --workspace --locked
 | `scan` | Lists, opens and hashes user files safely. Read-only. Used by the next three. |
 | `search` | Find files by name, type, size and date. Read-only. |
 | `dedupe` | Find identical files. Read-only. |
-| `cleanup` | Safe deletion. The only crate that may ever delete. Real recycling is switched off. |
+| `cleanup` | Moves copies into quarantine and back. The only crate that may move user files. |
 | `recovery` | Read-only recovery, behind the `FileSystemReader` trait. |
 | `cli` | The `oopsback` command. |
 
@@ -109,9 +109,9 @@ Safety rules have IDs in `docs/REQUIREMENTS.md`. Threats are in
 | `clap` | `cli` only | Parses arguments and writes `--help`. Parsing by hand is easy to get wrong. |
 | `blake3` | `scan` only | Fast, collision-resistant hash for comparing file contents. |
 | `winapi-util` | `scan` only | Gives a file's identity, to recognise hard links. Doing it ourselves needs `unsafe`. |
-| `serde_json` | `cli` only | Writes `--json`. Escaping file names by hand is easy to get wrong. |
+| `serde_json` | `cli`, `cleanup` | Writes `--json`, and the quarantine records. Escaping file names by hand is easy to get wrong. |
 | `jiff` | `cli` only | Reads and shows dates in the user's time zone. The standard library cannot. |
-| `trash` | `cleanup`, only with the `recycle-bin` feature | Moves files to the Recycle Bin without our own `unsafe`. Unmaintained, so pinned exactly: see G7. |
+| `renamore` | `cleanup` only | Renames without ever overwriting, without our own `unsafe`. Pinned exactly: see ADR 0002. |
 | `tempfile` | tests only | Temp folders that are removed even when a test fails. |
 
 `Cargo.lock` is committed, so every machine builds the same versions.
@@ -126,7 +126,7 @@ break the build by surprise. To upgrade:
 3. Change `rust-version` in the root `Cargo.toml` to the same version.
 4. Run `rustc -vV` in the project. rustup downloads the new version. Check that
    the host is still `x86_64-pc-windows-msvc`.
-5. Run the four CI checks above and fix any new warnings.
+5. Run the three CI checks above and fix any new warnings.
 6. Commit the upgrade on its own, apart from other changes.
 
 CI reads `rust-toolchain.toml`, so it needs no change.

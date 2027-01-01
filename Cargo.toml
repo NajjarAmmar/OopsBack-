@@ -30,8 +30,8 @@ blake3 = "1"
 winapi-util = "0.1"
 serde_json = "1"
 jiff = "1"
-# Exactly this version: its source was checked, see docs/THREAT_MODEL.md (G6).
-trash = { version = "=5.4.2", default-features = false, features = ["coinit_apartmentthreaded"] }
+# Exactly this version: its source was checked, see docs/adr/0002-quarantine.md.
+renamore = "=0.3.2"
 # Used by tests only.
 tempfile = "3"
 

@@ -8,6 +8,8 @@
 //! 3. Every result is checked once more, in case a file changed meanwhile.
 
 #![forbid(unsafe_code)]
+// Tests may delete their own files. See clippy.toml.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod compare;
 mod copies;

@@ -1,5 +1,8 @@
 //! Runs the real `oopsback clean`.
 
+// Tests may delete their own files. See clippy.toml.
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +14,7 @@ fn clean(file: &Path, folder: &Path) -> Command {
 }
 
 #[test]
-fn clean_shows_a_preview_and_deletes_nothing() {
+fn clean_shows_a_preview_and_moves_nothing() {
     // The usual temp folder is inside AppData, which is protected. Cargo gives
     // tests this other temp folder, inside `target`.
     let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -27,8 +30,8 @@ fn clean_shows_a_preview_and_deletes_nothing() {
         .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{text}");
-    assert!(text.starts_with("PREVIEW ONLY: nothing was deleted."));
-    assert!(text.contains("Would delete 2 copies"), "{text}");
+    assert!(text.starts_with("PREVIEW ONLY: nothing was moved."));
+    assert!(text.contains("Could move 2 copies"), "{text}");
     assert_eq!(text.matches("WARNING: in a cloud-synced").count(), 1);
     assert!(!text.contains("other.txt"));
     for name in names {
@@ -57,13 +60,13 @@ fn clean_has_only_the_known_options() {
     assert!(
         options
             .iter()
-            .all(|o| ["--in", "--recycle", "--help"].contains(o)),
+            .all(|o| ["--in", "--quarantine", "--help"].contains(o)),
         "{help}"
     );
 }
 
 #[test]
-fn recycle_is_refused_without_a_person_at_a_terminal() {
+fn quarantine_is_refused_without_a_person_at_a_terminal() {
     use std::io::Write;
     use std::process::Stdio;
     let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -72,7 +75,7 @@ fn recycle_is_refused_without_a_person_at_a_terminal() {
     }
     // A script that tries to answer all the questions.
     let mut child = clean(&temp.path().join("keep.txt"), temp.path())
-        .arg("--recycle")
+        .arg("--quarantine")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

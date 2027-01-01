@@ -1,4 +1,4 @@
-//! Decides what would be deleted. Only reads.
+//! Decides what could be moved into quarantine. Only reads.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use oopsback_core::FileInfo;
 use oopsback_scan::{FileId, PINNED, Reason, open_unchanged};
 
 use crate::location::{real_location, safe_location};
-use crate::{Checks, Refusal, Streams, with_real_checks};
+use crate::{Checks, Refusal, with_real_checks};
 
 /// One real file, as the caller found it. All its hard links belong together.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +18,9 @@ pub struct FileCopy {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warning {
-    /// Deleting it here may delete it on every device.
+    /// Moving it away here may delete it on every other device.
     CloudSynced,
-    /// It has hard links we did not find, so deleting it frees no space.
+    /// It has hard links we did not find, so its space stays in use anyway.
     NamesElsewhere,
 }
 
@@ -51,15 +51,15 @@ impl PlannedFile {
 #[non_exhaustive]
 pub struct Plan {
     pub keep: PlannedFile,
-    pub delete: Vec<PlannedFile>,
+    pub to_move: Vec<PlannedFile>,
     /// Copies we would not touch, and why.
     pub refused: Vec<(PathBuf, Refusal)>,
 }
 
 impl Plan {
-    /// Bytes that deleting everything in `delete` would free.
-    pub fn reclaimable(&self) -> u64 {
-        self.delete
+    /// The space that all copies in `to_move` use. Moving them does not free it.
+    pub fn extra_space(&self) -> u64 {
+        self.to_move
             .iter()
             .filter(|file| !file.warnings.contains(&Warning::NamesElsewhere))
             .fold(0, |sum, file| sum.saturating_add(file.info.size))
@@ -71,23 +71,23 @@ impl Plan {
         let mut numbers = numbers.to_vec();
         numbers.sort_unstable();
         numbers.dedup();
-        let delete: Option<Vec<PlannedFile>> = numbers
+        let to_move: Option<Vec<PlannedFile>> = numbers
             .iter()
-            .map(|number| self.delete.get(number.checked_sub(1)?).cloned())
+            .map(|number| self.to_move.get(number.checked_sub(1)?).cloned())
             .collect();
-        let delete = delete.filter(|files| !files.is_empty())?;
+        let to_move = to_move.filter(|files| !files.is_empty())?;
         Some(Plan {
             keep: self.keep.clone(),
-            delete,
+            to_move,
             refused: self.refused.clone(),
         })
     }
 }
 
-/// Plans to keep `keep` and delete `copies`. Nothing is deleted.
+/// Plans to keep `keep` and move `copies` away. Nothing is moved.
 ///
 /// An error means the file to keep could not be checked. Without a copy that
-/// is certain to stay, nothing may be deleted, so there is no plan at all.
+/// is certain to stay, nothing may be moved, so there is no plan at all.
 pub fn preview(keep: &FileCopy, copies: &[FileCopy]) -> Result<Plan, Refusal> {
     with_real_checks(|checks| preview_with(keep, copies, checks))
 }
@@ -101,7 +101,7 @@ pub(crate) fn preview_with(
     let keep = planned_file(keep, checks, &real_location)?;
     let mut plan = Plan {
         keep,
-        delete: Vec::new(),
+        to_move: Vec::new(),
         refused: Vec::new(),
     };
     // We do not rely on the caller having sorted out the hard links.
@@ -115,30 +115,13 @@ pub(crate) fn preview_with(
             Ok(file) if file.info.size != plan.keep.info.size => {
                 plan.refused.push((path, Refusal::DifferentContent));
             }
-            // The same file listed twice is still only one file to delete.
-            Ok(file) if seen.insert(file.id) => plan.delete.push(file),
+            // The same file listed twice is still only one file to move.
+            Ok(file) if seen.insert(file.id) => plan.to_move.push(file),
             Ok(_) => {}
             Err(why) => plan.refused.push((path, why)),
         }
     }
-    refuse_extra_data(&mut plan, checks);
     Ok(plan)
-}
-
-/// All files in one go, because each question to Windows takes a while.
-fn refuse_extra_data(plan: &mut Plan, checks: &Checks) {
-    let files = std::mem::take(&mut plan.delete);
-    let paths: Vec<PathBuf> = files.iter().map(|file| file.info.path.clone()).collect();
-    let answers = (checks.streams)(&paths);
-    for (index, file) in files.into_iter().enumerate() {
-        match answers.get(index) {
-            Some(Streams::Clean) => plan.delete.push(file),
-            Some(Streams::Extra) => plan.refused.push((file.info.path, Refusal::ExtraData)),
-            _ => plan
-                .refused
-                .push((file.info.path, Refusal::ExtraDataUnknown)),
-        }
-    }
 }
 
 /// Answers where a path really is, or why it is refused.
@@ -148,8 +131,8 @@ fn planned_file(copy: &FileCopy, checks: &Checks, locate: Locate) -> Result<Plan
     let (path, id, known_to_windows) = check_name(&copy.info, &copy.info.path, checks, locate)?;
     let mut other_names = Vec::new();
     for name in &copy.other_names {
-        // One refused name protects the whole file: deleting only some of its
-        // names would free nothing, and may break whatever uses the other.
+        // One refused name protects the whole file: moving only some of its
+        // names would gain nothing, and may break whatever uses the other.
         let (real, other_id, _) = check_name(&copy.info, name, checks, locate)
             .map_err(|_| Refusal::OtherNameRefused(name.clone()))?;
         if other_id != id {

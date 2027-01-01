@@ -3,10 +3,13 @@
 //! future desktop app can reuse it.
 
 #![forbid(unsafe_code)]
+// Tests may delete their own files. See clippy.toml.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod clean;
 mod dupes;
 mod output;
+mod quarantine;
 mod search;
 
 use std::path::PathBuf;
@@ -44,7 +47,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show which copies of a file could be deleted. A preview, unless you add --recycle
+    /// Show the copies of a file. Moves the ones you choose if you add --quarantine
     #[command(after_help = clean::EXIT_CODES)]
     Clean {
         /// The file to keep
@@ -52,9 +55,15 @@ enum Command {
         /// Folders to look for copies in, including everything below them
         #[arg(long = "in", value_name = "FOLDER", required = true, num_args = 1..)]
         folders: Vec<PathBuf>,
-        /// Choose copies to move to the Recycle Bin. Always asks first
+        /// Choose copies to move into quarantine. Always asks first
         #[arg(long)]
-        recycle: bool,
+        quarantine: bool,
+    },
+    /// Show the files in quarantine, or put one back
+    #[command(after_help = quarantine::EXIT_CODES)]
+    Quarantine {
+        #[command(subcommand)]
+        action: quarantine::Action,
     },
     /// Recover deleted files from a USB drive or SD card (not implemented yet)
     Recover {
@@ -78,8 +87,9 @@ fn run(command: Command) -> Result<ExitCode, Error> {
         Command::Clean {
             file,
             folders,
-            recycle,
-        } => clean::run(&file, &folders, recycle),
+            quarantine,
+        } => clean::run(&file, &folders, quarantine),
+        Command::Quarantine { action } => quarantine::run(&action),
         Command::Recover { source, output } => {
             oopsback_recovery::recover_deleted_files(&source, &output).map(|()| ExitCode::SUCCESS)
         }
@@ -105,7 +115,7 @@ mod tests {
     #[test]
     fn help_lists_every_planned_command() {
         let help = Cli::command().render_help().to_string();
-        for name in ["search", "dupes", "clean", "recover"] {
+        for name in ["search", "dupes", "clean", "quarantine", "recover"] {
             assert!(help.contains(name), "--help is missing `{name}`:\n{help}");
         }
         assert!(help.contains("not implemented yet"));

@@ -1,24 +1,25 @@
-//! Safe deletion of the extra copies of a file.
+//! Moves the extra copies of a file into quarantine, and back.
 //!
-//! This is the only crate that may ever delete anything, and it is kept apart
-//! from `recovery` so that the recovery code cannot gain delete powers.
+//! Nothing in OopsBack deletes a user's file. This is the only crate that may
+//! even move one, and it is kept apart from `recovery` for that reason.
 //!
-//! `preview` only reads. `execute` checks each file again and then hands it to
-//! a `Deleter`. The real one, `RecycleBin`, is switched off: it is only built
-//! with the `recycle-bin` feature. G6 in docs/THREAT_MODEL.md explains why.
+//! `preview` only reads. `execute` checks each file again and then moves it into
+//! the `Quarantine`. See docs/adr/0002-quarantine.md.
 
 #![forbid(unsafe_code)]
+// Tests may delete their own files. See clippy.toml.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod cloud;
 mod execute;
 mod location;
 mod plan;
 mod protected;
-#[cfg(feature = "recycle-bin")]
-mod recycle_bin;
+mod quarantine;
 mod risky;
-mod streams;
 
+#[cfg(test)]
+mod quarantine_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,14 +27,12 @@ use std::path::{Path, PathBuf};
 
 use oopsback_scan::{AttributeReader, Reason, Stopped};
 
-pub use execute::{Deleter, Outcome, VerifiedCopy, execute};
+pub use execute::{Outcome, execute};
 pub use plan::{FileCopy, Plan, PlannedFile, Warning, preview};
 pub use protected::is_protected_path;
-#[cfg(feature = "recycle-bin")]
-pub use recycle_bin::RecycleBin;
-use streams::Streams;
+pub use quarantine::{Contents, Item, Quarantine, RestoreError};
 
-/// Why a file must not be deleted. Whenever we cannot tell, we refuse.
+/// Why a file must not be moved. Whenever we cannot tell, we refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Windows could not give the final path. Holds its message.
@@ -48,14 +47,12 @@ pub enum Refusal {
     ToolFolder,
     /// Next to a program, so it probably belongs to it.
     ProgramFolder,
-    /// It carries alternate data streams, which we do not compare.
-    ExtraData,
-    /// We could not find out whether it carries any.
-    ExtraDataUnknown,
+    /// Already in quarantine.
+    InQuarantine,
     OnlineOnly,
     /// Unreadable, vanished or changed.
     Unverified(Reason),
-    /// A hard link to the file we keep. Deleting it frees nothing.
+    /// A hard link to the file we keep. Moving it gains nothing.
     SameFileAsKept,
     /// Not byte-for-byte the same as the file we keep.
     DifferentContent,
@@ -63,12 +60,8 @@ pub enum Refusal {
     Moved,
     /// Another name of the same file was refused. Holds that name.
     OtherNameRefused(PathBuf),
-    /// The delete itself failed. Holds the message.
-    DeleteFailed(String),
-    /// Windows said it was recycled, or failed, but the file was deleted for good.
-    DeletedForGood,
-    /// Not tried, because an earlier file was deleted for good.
-    Stopped,
+    /// The move itself failed. Holds the message.
+    MoveFailed(String),
 }
 
 impl std::fmt::Display for Refusal {
@@ -89,25 +82,14 @@ impl std::fmt::Display for Refusal {
                     "next to a program (.exe or .dll), so it may belong to it"
                 )
             }
-            Refusal::ExtraData => write!(f, "has hidden extra data (alternate data streams)"),
-            Refusal::ExtraDataUnknown => {
-                write!(
-                    f,
-                    "could not check for hidden extra data (alternate data streams)"
-                )
-            }
+            Refusal::InQuarantine => write!(f, "already in the OopsBack quarantine"),
             Refusal::OnlineOnly => write!(f, "online-only, so its content cannot be checked"),
             Refusal::Unverified(reason) => write!(f, "{reason}"),
             Refusal::SameFileAsKept => write!(f, "the same file as the one to keep"),
             Refusal::DifferentContent => write!(f, "its content is different"),
             Refusal::Moved => write!(f, "the path no longer leads to the same file"),
             Refusal::OtherNameRefused(_) => write!(f, "another name of this file was refused"),
-            Refusal::DeleteFailed(why) => write!(f, "{why}"),
-            Refusal::DeletedForGood => write!(
-                f,
-                "WARNING: it is gone, but not in the Recycle Bin. The kept file has the same content"
-            ),
-            Refusal::Stopped => write!(f, "not tried, because of the warning above"),
+            Refusal::MoveFailed(why) => write!(f, "{why}"),
         }
     }
 }
@@ -129,7 +111,6 @@ struct Checks<'a> {
     is_cloud: &'a dyn Fn(&Path) -> bool,
     in_tool_folder: &'a dyn Fn(&Path) -> bool,
     is_downloads_or_desktop: &'a dyn Fn(&Path) -> bool,
-    streams: &'a dyn Fn(&[PathBuf]) -> Vec<Streams>,
 }
 
 /// Runs `work` with the real checks.
@@ -141,6 +122,5 @@ fn with_real_checks<T>(work: impl FnOnce(&Checks) -> T) -> T {
         is_cloud: &|path| cloud::is_cloud_path(path, &roots),
         in_tool_folder: &risky::in_tool_folder,
         is_downloads_or_desktop: &risky::is_downloads_or_desktop,
-        streams: &streams::check,
     })
 }

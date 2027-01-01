@@ -5,6 +5,8 @@
 //! online-only files, and never trust that a file is still the one we listed.
 
 #![forbid(unsafe_code)]
+// Tests may delete their own files. See clippy.toml.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod file_check;
 mod hash;
@@ -19,7 +21,7 @@ pub use file_check::{
     windows_attributes,
 };
 pub use hash::{Hash, hash_start};
-pub use walk::{Listing, list_files};
+pub use walk::{Listing, QUARANTINE_FOLDER, is_in_quarantine, list_files};
 
 /// Why a file or folder is missing from the results.
 #[derive(Debug, Clone, PartialEq, Eq)]

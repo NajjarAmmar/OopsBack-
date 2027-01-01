@@ -54,6 +54,15 @@ pub struct FileId {
     index: u64,
 }
 
+impl FileId {
+    fn of(info: &winapi_util::file::Information) -> Self {
+        FileId {
+            volume: info.volume_serial_number(),
+            index: info.file_index(),
+        }
+    }
+}
+
 /// What other programs may do to a file while we have it open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sharing {
@@ -121,21 +130,16 @@ pub fn open_unchanged_sharing(
         return Err(Stopped::Problem(Reason::Unreadable(message.to_string())));
     }
     Ok(OpenFile {
-        id: FileId {
-            volume: info.volume_serial_number(),
-            index: info.file_index(),
-        },
+        id: FileId::of(&info),
         names: info.number_of_links(),
         file,
     })
 }
 
 impl OpenFile {
-    /// How many names the file has now. Moving it, even to the Recycle Bin,
-    /// leaves this number alone. Deleting a name for good lowers it, even
-    /// while we still have the file open.
-    pub fn names_now(&self) -> io::Result<u64> {
-        Ok(winapi_util::file::information(&self.file)?.number_of_links())
+    /// The identity now. On FAT drives, a move changes it.
+    pub fn id_now(&self) -> io::Result<FileId> {
+        Ok(FileId::of(&winapi_util::file::information(&self.file)?))
     }
 }
 

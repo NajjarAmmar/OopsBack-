@@ -6,11 +6,12 @@ A free Windows desktop tool, being built to:
 
 1. Search for files
 2. Find duplicate files
-3. Safely delete a file and its other copies
+3. Safely remove the extra copies of a file
 4. Recover deleted files from USB drives and SD cards
 
 **Status: early development.** From the command line you can search for files,
-find duplicates, and preview a cleanup. Nothing can be deleted or recovered yet.
+find duplicates, and move extra copies into quarantine, where you can get them back.
+File recovery does not exist yet.
 See the [roadmap](docs/ROADMAP.md).
 
 ## Search for files
@@ -71,24 +72,34 @@ Good to know:
 cargo run --release -p oopsback-cli -- clean "C:\Users\me\Pictures\cat.jpg" --in "D:\Backup"
 ```
 
-This finds identical copies of `cat.jpg` and shows what a cleanup would delete.
-**It is only a preview, and nothing is deleted.**
+This finds identical copies of `cat.jpg` and shows which ones could be moved away.
+**It is only a preview, and nothing is moved.**
 
 - The file you name is always kept.
 - Files in system, program and settings folders are refused, and so are network
   locations and any path whose real location is unknown.
 - Also refused: programs and installers, files in `AppData`, `.git` or
-  `node_modules`, files next to an `.exe` or `.dll`, and files with hidden extra
-  data. Files at the top level of Downloads and Desktop may lie next to a program.
-- Copies in cloud-synced folders get a warning, because a deletion can spread to
-  your other devices. Not every cloud program can be recognised.
+  `node_modules`, and files next to an `.exe` or `.dll`. Files at the top level of Downloads and Desktop may lie next to a program.
+- Copies in cloud-synced folders get a warning, because moving them away can
+  remove them from your other devices. Not every cloud program can be recognised.
 
-### Recycling copies
+## Move copies into quarantine
 
-`clean --recycle` lets you choose copies by number and asks you to type "yes". It
-is made to use only the Recycle Bin. **It is switched off in the normal build**,
-because we cannot yet prove that Windows never deletes for good when a file cannot
-be recycled. See G6 in the [threat model](docs/THREAT_MODEL.md).
+```powershell
+cargo run --release -p oopsback-cli -- clean "C:\Users\me\Pictures\cat.jpg" --in "D:\Backup" --quarantine
+cargo run --release -p oopsback-cli -- quarantine list
+cargo run --release -p oopsback-cli -- quarantine restore 3f9a1c07
+```
+
+With `--quarantine` you choose copies by number and type "yes". They move to a private
+folder on the same drive, called `.oopsback-quarantine`. OopsBack never deletes them.
+
+- **This does not free any space.** The files still exist, in another folder.
+- Restoring puts a file back where it was. If something else is there now, OopsBack
+  refuses and never overwrites it.
+- `search`, `dupes` and `clean` skip the quarantine.
+- On the drive with your user profile, the folder is in `%LOCALAPPDATA%`. On other
+  drives it is at the top, where other users of the computer may see it.
 
 ## Privacy
 
@@ -123,6 +134,7 @@ cargo test --workspace
 - [Manual tests](docs/MANUAL_TESTS.md)
 - [Business model](docs/BUSINESS_MODEL.md) (draft)
 - [Decision 0001: Rust and Tauri](docs/adr/0001-rust-and-tauri.md)
+- [Decision 0002: Quarantine](docs/adr/0002-quarantine.md)
 - [Security policy](SECURITY.md)
 - [Rules for working on the code](CLAUDE.md)
 

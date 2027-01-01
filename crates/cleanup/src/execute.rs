@@ -1,39 +1,73 @@
-//! The last checks before a deletion, and one right after it.
+//! The last checks before a file is moved into quarantine.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use oopsback_core::FileInfo;
-use oopsback_scan::{OpenFile, Reason, Sharing, open_unchanged_sharing, still_unchanged};
+use oopsback_scan::{
+    Hash, OpenFile, Reason, Sharing, hash_start, open_unchanged_sharing, still_unchanged,
+    windows_attributes,
+};
 
 use crate::location::safe_location;
 use crate::plan::{Plan, PlannedFile};
-use crate::{Checks, Refusal, Streams, with_real_checks};
+use crate::quarantine::Quarantine;
+use crate::{Checks, Refusal, with_real_checks};
 
-/// Something that can delete a file.
+/// Something that can move a file into quarantine. Tests have a fake one.
 ///
 /// It only accepts a `VerifiedCopy`, and only `execute` can make one. So no
-/// code can ask for a deletion that skipped the checks.
-pub trait Deleter {
-    /// Must move the file to the Recycle Bin, or fail. It must never fall back
-    /// to deleting for good.
-    fn recycle(&mut self, copy: &VerifiedCopy) -> io::Result<()>;
+/// code can ask for a move that skipped the checks.
+pub(crate) trait Mover {
+    /// Returns the ID of the quarantined file, or why it was not moved.
+    fn quarantine(&mut self, copy: &VerifiedCopy) -> Result<String, String>;
 }
 
 /// Proof that a file was checked a moment ago. Both files stay open while this
 /// exists. Windows then refuses to let another program change either of them,
 /// or delete or rename the one we keep.
 #[derive(Debug)]
-pub struct VerifiedCopy<'a> {
-    path: &'a Path,
-    _copy: &'a OpenFile,
+pub(crate) struct VerifiedCopy<'a> {
+    info: &'a FileInfo,
+    hash: Hash,
+    copy: &'a OpenFile,
     _keep: &'a OpenFile,
 }
 
 impl VerifiedCopy<'_> {
+    /// Only for tests of the steps inside one move.
+    #[cfg(test)]
+    pub fn for_test<'a>(info: &'a FileInfo, hash: Hash, copy: &'a OpenFile) -> VerifiedCopy<'a> {
+        VerifiedCopy {
+            info,
+            hash,
+            copy,
+            _keep: copy,
+        }
+    }
+
     pub fn path(&self) -> &Path {
-        self.path
+        &self.info.path
+    }
+
+    pub fn info(&self) -> &FileInfo {
+        self.info
+    }
+
+    pub fn hash(&self) -> Hash {
+        self.hash
+    }
+
+    /// Is `path` the file we have open? If we cannot tell, the answer is no.
+    pub fn is_now_at(&self, path: &Path) -> bool {
+        let expected = FileInfo {
+            path: path.to_path_buf(),
+            ..self.info.clone()
+        };
+        // Both are asked now: on FAT drives a move changes the identity.
+        let there = open_unchanged_sharing(&expected, &windows_attributes, Sharing::NoWriting);
+        matches!((there, self.copy.id_now()), (Ok(there), Ok(id)) if there.id == id)
     }
 }
 
@@ -41,34 +75,28 @@ impl VerifiedCopy<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub path: PathBuf,
-    pub result: Result<(), Refusal>,
+    /// The ID in quarantine, or why it was left alone.
+    pub result: Result<String, Refusal>,
 }
 
-/// Carries out a plan, checking every file again just before deleting it.
+/// Carries out a plan, checking every file again just before moving it.
 ///
-/// An error means the file to keep failed its check, so nothing was deleted.
-pub fn execute(plan: &Plan, deleter: &mut dyn Deleter) -> Result<Vec<Outcome>, Refusal> {
-    with_real_checks(|checks| execute_with(plan, deleter, checks))
+/// An error means the file to keep failed its check, so nothing was moved.
+pub fn execute(plan: &Plan, mut quarantine: &Quarantine) -> Result<Vec<Outcome>, Refusal> {
+    with_real_checks(|checks| execute_with(plan, &mut quarantine, checks))
 }
 
 pub(crate) fn execute_with(
     plan: &Plan,
-    deleter: &mut dyn Deleter,
+    mover: &mut dyn Mover,
     checks: &Checks,
 ) -> Result<Vec<Outcome>, Refusal> {
     // Open for the whole run, so the last copy cannot disappear half-way.
     let keep = open_kept(&plan.keep, checks)?;
     let mut outcomes = Vec::new();
-    let mut stopped = false;
-    for file in &plan.delete {
+    for file in &plan.to_move {
         for name in file.names() {
-            let result = if stopped {
-                Err(Refusal::Stopped)
-            } else {
-                delete_one(plan, &keep, file, name, deleter, checks)
-            };
-            // This must never happen. If it does, we do not try our luck again.
-            stopped |= result == Err(Refusal::DeletedForGood);
+            let result = move_one(plan, &keep, file, name, mover, checks);
             outcomes.push(Outcome {
                 path: name.to_path_buf(),
                 result,
@@ -87,14 +115,14 @@ fn open_kept(keep: &PlannedFile, checks: &Checks) -> Result<OpenFile, Refusal> {
     }
 }
 
-fn delete_one(
+fn move_one(
     plan: &Plan,
     keep: &OpenFile,
     file: &PlannedFile,
     name: &Path,
-    deleter: &mut dyn Deleter,
+    mover: &mut dyn Mover,
     checks: &Checks,
-) -> Result<(), Refusal> {
+) -> Result<String, Refusal> {
     // 1. The place: still not protected, and not redirected by a new link.
     if safe_location(name, checks)? != name {
         return Err(Refusal::Moved);
@@ -104,13 +132,15 @@ fn delete_one(
         path: name.to_path_buf(),
         ..file.info.clone()
     };
-    let copy = open_unchanged_sharing(&expected, checks.attributes, Sharing::NoWriting)?;
+    let mut copy = open_unchanged_sharing(&expected, checks.attributes, Sharing::NoWriting)?;
     if copy.id == keep.id {
         return Err(Refusal::SameFileAsKept);
     }
     if copy.id != file.id {
         return Err(Refusal::Moved);
     }
+    // For the record, so that a later change in quarantine is noticed.
+    let hash = hash_start(&expected, &mut copy, expected.size)?;
     // 3. The content, byte by byte. An earlier hash proves nothing about now:
     // a program can change a file and put its old time back.
     let same = same_bytes(&copy.file, &keep.file)
@@ -118,39 +148,16 @@ fn delete_one(
     if !same {
         return Err(Refusal::DifferentContent);
     }
-    // 4. Hidden extra data, which step 3 does not see.
-    match (checks.streams)(&[name.to_path_buf()]).as_slice() {
-        [Streams::Clean] => {}
-        [Streams::Extra] => return Err(Refusal::ExtraData),
-        _ => return Err(Refusal::ExtraDataUnknown),
-    }
     still_unchanged(&expected, &copy)?;
     still_unchanged(&plan.keep.info, keep)?;
 
-    let names_before = copy
-        .names_now()
-        .map_err(|err| Refusal::Unverified(Reason::from_io(&err)))?;
-
     let verified = VerifiedCopy {
-        path: name,
-        _copy: &copy,
+        info: &expected,
+        hash,
+        copy: &copy,
         _keep: keep,
     };
-    let answer = deleter.recycle(&verified);
-
-    // We do not take Windows' word for it. A recycled file was only moved, so
-    // it still has as many names as before. If not, a name is gone for good.
-    // If we cannot tell, assume the worst.
-    if !copy.names_now().is_ok_and(|names| names >= names_before) {
-        return Err(Refusal::DeletedForGood);
-    }
-    answer.map_err(|err| Refusal::DeleteFailed(err.to_string()))?;
-    match std::fs::symlink_metadata(name) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        _ => Err(Refusal::DeleteFailed(
-            "Windows reported success, but the file is still there".to_string(),
-        )),
-    }
+    mover.quarantine(&verified).map_err(Refusal::MoveFailed)
 }
 
 fn same_bytes(mut a: &File, mut b: &File) -> io::Result<bool> {

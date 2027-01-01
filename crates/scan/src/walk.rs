@@ -9,6 +9,16 @@ use oopsback_core::FileInfo;
 use crate::file_check::{AttributeReader, is_online_only};
 use crate::{Problem, Reason};
 
+/// The folder that holds quarantined files. `cleanup` creates it. Its name is
+/// here because every scan must leave it out.
+pub const QUARANTINE_FOLDER: &str = ".oopsback-quarantine";
+
+/// `true` for a quarantine folder and everything inside it. Expects a real path.
+pub fn is_in_quarantine(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(QUARANTINE_FOLDER))
+}
+
 /// Every file below the given folders, and what was left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
@@ -74,6 +84,9 @@ pub fn list_files(folders: &[PathBuf], attributes: AttributeReader) -> Listing {
             }
             let online_only = is_online_only(attributes(&path, &metadata));
             if metadata.is_dir() {
+                if is_in_quarantine(&path) {
+                    continue;
+                }
                 if online_only {
                     listing.online_only_folders += 1;
                 } else {
@@ -158,6 +171,11 @@ fn real_path(
         return Ok(None);
     }
     let path = fs::canonicalize(folder).map_err(|err| Reason::from_io(&err))?;
+    if is_in_quarantine(&path) {
+        return Err(message(
+            "this is the OopsBack quarantine, which is never scanned",
+        ));
+    }
     Ok(Some(path))
 }
 
@@ -165,6 +183,26 @@ fn real_path(
 mod tests {
     use super::*;
     use crate::{RECALL_ON_DATA_ACCESS, windows_attributes};
+
+    #[test]
+    fn quarantine_folders_are_never_listed() {
+        let temp = tempfile::tempdir().unwrap();
+        // Windows ignores case, so we must too.
+        let hidden = temp.path().join(".OopsBack-Quarantine");
+        fs::create_dir_all(hidden.join("3f9a1c07")).unwrap();
+        fs::write(hidden.join("3f9a1c07").join("file"), b"hello").unwrap();
+        fs::write(temp.path().join("normal"), b"hello").unwrap();
+
+        let listing = list_files(&[temp.path().to_path_buf()], &windows_attributes);
+        assert!(matches!(listing.files.as_slice(), [f] if f.path.ends_with("normal")));
+
+        // Nor when asked for directly, or from a folder inside it.
+        for folder in [hidden.clone(), hidden.join("3f9a1c07")] {
+            let listing = list_files(&[folder], &windows_attributes);
+            assert_eq!(listing.files, []);
+            assert_eq!(listing.problems.len(), 1);
+        }
+    }
 
     #[test]
     fn local_and_online_only_files_are_listed_apart() {

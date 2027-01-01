@@ -4,3 +4,18 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+
+# No code may delete, overwrite or copy a user's file. A copy is banned because it
+# is only useful with a deletion. Files are moved by crates/cleanup/src/quarantine.rs.
+# Only tests may allow these again, for files they made themselves.
+disallowed-methods = [
+    { path = "std::fs::remove_file", reason = "OopsBack never deletes files" },
+    { path = "std::fs::remove_dir", reason = "OopsBack never deletes folders" },
+    { path = "std::fs::remove_dir_all", reason = "OopsBack never deletes folders" },
+    { path = "std::fs::rename", reason = "it overwrites; use renamore::rename_exclusive" },
+    { path = "std::fs::copy", reason = "it overwrites, and we only move" },
+    { path = "std::fs::write", reason = "it overwrites; use OpenOptions::create_new" },
+    { path = "std::fs::File::create", reason = "it overwrites; use OpenOptions::create_new" },
+    { path = "std::fs::File::set_len", reason = "it can cut off a file" },
+    { path = "std::fs::OpenOptions::truncate", reason = "it empties a file" },
+]

@@ -1,6 +1,6 @@
 [package]
 name = "oopsback-cleanup"
-description = "Safe deletion of files and their copies. Kept separate from recovery."
+description = "Moves extra copies of files into quarantine, and back. Kept separate from recovery."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,14 +14,10 @@ workspace = true
 # Only core and scan: feature crates never depend on each other (see CLAUDE.md).
 oopsback-core.workspace = true
 oopsback-scan.workspace = true
-# Moves files to the Recycle Bin. Only used with the feature below.
-trash = { workspace = true, optional = true }
-
-[features]
-# OFF BY DEFAULT. Lets OopsBack really move files to the Recycle Bin. Windows'
-# documentation does not prove that this can never delete for good, so the owner
-# decides when to turn it on: see G6 in docs/THREAT_MODEL.md.
-recycle-bin = ["dep:trash"]
+# Renames without ever overwriting. `std::fs::rename` replaces an existing file.
+renamore.workspace = true
+# Writes and reads the quarantine records.
+serde_json.workspace = true
 
 [dev-dependencies]
 # Temp folders that are removed even when a test fails.

@@ -3,7 +3,10 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
+use std::time::SystemTime;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use oopsback_core::Error;
 use oopsback_scan::{Problem, Reason};
 use serde_json::{Value, json};
@@ -11,7 +14,10 @@ use serde_json::{Value, json};
 /// Prints without `println!`, which panics when the reader closes early
 /// (`| more`).
 pub fn print(text: &str) -> Result<(), Error> {
-    std::io::stdout().write_all(text.as_bytes())?;
+    let mut out = std::io::stdout();
+    out.write_all(text.as_bytes())?;
+    // Otherwise a question without a line break appears only after the answer.
+    out.flush()?;
     Ok(())
 }
 
@@ -101,6 +107,15 @@ fn without_long_prefix(path: &str) -> String {
         Some(rest) if rest.get(1..3) == Some(r":\") => rest.to_string(),
         _ => path.to_string(),
     }
+}
+
+/// In local time, for example "2026-01-31 14:05".
+pub fn readable_time(time: Option<SystemTime>) -> String {
+    time.and_then(|time| Timestamp::try_from(time).ok())
+        .map(|time| time.to_zoned_datetime(TimeZone::system()))
+        .map_or("unknown date".to_string(), |time| {
+            time.strftime("%Y-%m-%d %H:%M").to_string()
+        })
 }
 
 /// For example "1.5 MiB (1572864 bytes)".

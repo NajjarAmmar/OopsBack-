@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use oopsback_scan::is_in_quarantine;
+
 use crate::{Checks, Refusal, risky};
 
 /// Asks Windows where `path` really is.
@@ -9,17 +11,21 @@ use crate::{Checks, Refusal, risky};
 /// `C:\Windows`, and `C:\PROGRA~1` is `C:\Program Files`.
 pub fn real_location(path: &Path) -> Result<PathBuf, Refusal> {
     let unresolvable = |err: std::io::Error| Refusal::Unresolvable(err.to_string());
-    // Deleting a link is not the same as deleting the file it points to.
+    // Moving a link is not the same as moving the file it points to.
     if fs::symlink_metadata(path)
         .map_err(unresolvable)?
         .is_symlink()
     {
         return Err(Refusal::Link);
     }
-    fs::canonicalize(path).map_err(unresolvable)
+    let real = fs::canonicalize(path).map_err(unresolvable)?;
+    if is_in_quarantine(&real) {
+        return Err(Refusal::InQuarantine);
+    }
+    Ok(real)
 }
 
-/// The real location, if a file may be deleted there. The order matters: only
+/// The real location, if a file may be moved away from there. The order matters: only
 /// the real path can be compared with the folders we must not touch.
 pub fn safe_location(path: &Path, checks: &Checks) -> Result<PathBuf, Refusal> {
     let real = real_location(path)?;

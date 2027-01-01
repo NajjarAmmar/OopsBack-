@@ -4,6 +4,8 @@
 //! Every search looks at the disk again. An index may come later.
 
 #![forbid(unsafe_code)]
+// Tests may delete their own files. See clippy.toml.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

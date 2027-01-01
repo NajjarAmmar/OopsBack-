@@ -14,7 +14,8 @@ use oopsback_search::{SearchQuery, SearchReport, search};
 use serde_json::{Value, json};
 
 use crate::output::{
-    json_path, json_problems, print, readable_path, readable_size, scan_exit_code, write_problems,
+    json_path, json_problems, print, readable_path, readable_size, readable_time, scan_exit_code,
+    write_problems,
 };
 
 pub const EXIT_CODES: &str = "\
@@ -93,15 +94,6 @@ fn start_of_day(text: &str) -> Result<SystemTime, String> {
         .to_zoned_datetime(TimeZone::system())
         .map_err(|err| err.to_string())?;
     SystemTime::try_from(start).map_err(|err| err.to_string())
-}
-
-/// In local time, for example "2026-01-31 14:05".
-fn readable_time(time: Option<SystemTime>) -> String {
-    time.and_then(|time| Timestamp::try_from(time).ok())
-        .map(|time| time.to_zoned_datetime(TimeZone::system()))
-        .map_or("unknown date".to_string(), |time| {
-            time.strftime("%Y-%m-%d %H:%M").to_string()
-        })
 }
 
 fn write_text(out: &mut String, report: &SearchReport) -> std::fmt::Result {

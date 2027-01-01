@@ -50,60 +50,44 @@ You need OneDrive, signed in, with Files On-Demand turned on.
 If a cloud icon changes to a green tick because of a scan, the test failed. Stop
 using `dupes` on OneDrive folders until it is fixed.
 
-## Recycle a copy and restore it (SR-002)
+## Move a copy into quarantine and back (SR-023)
 
-This uses your real Recycle Bin, but only with files made here. The commands turn
-on the `recycle-bin` feature for this one run. Use a normal folder, not one inside
-`AppData` or next to a program.
+Use a normal folder, not one inside `AppData` or next to a program.
 
-1. Create two identical files:
+1. Create two identical files, and give the copy some hidden data:
 
    ```powershell
-   $t = "$HOME\Documents\OopsBackRecycleTest"
+   $t = "$HOME\Documents\OopsBackQuarantineTest"
    New-Item -ItemType Directory $t
    Set-Content "$t\keep.txt" "OopsBack test"
    Copy-Item "$t\keep.txt" "$t\copy.txt"
+   Set-Content "$t\copy.txt" -Stream hidden "hidden text"
    ```
 
-2. Run `clean` with `--recycle`:
+2. Run `clean` with `--quarantine`:
 
    ```powershell
-   cargo run -p oopsback-cli --features recycle-bin -- clean "$t\keep.txt" --in $t --recycle
+   cargo run -p oopsback-cli -- clean "$t\keep.txt" --in $t --quarantine
    ```
 
-3. Type `1`, then `no`. Expect "Nothing was recycled." Both files still exist.
+3. Type `1`, then `no`. Expect "Nothing was moved." Both files still exist.
 4. Run it again. Type `1`, then `yes`. If Documents is synced, expect a second
-   question. Expect `recycled` and `1 recycled, 0 skipped, 0 failed`.
-5. Open the Recycle Bin, right-click `copy.txt` from `OopsBackRecycleTest`, and
-   choose **Restore**. Do not empty the bin.
-6. Check that `copy.txt` is back and still says "OopsBack test".
-7. Delete the `OopsBackRecycleTest` folder yourself.
+   question. Expect `1 quarantined, 0 skipped, 0 failed`, and `copy.txt` gone.
+5. Run `cargo run -p oopsback-cli -- quarantine list`. Expect `copy.txt` with an ID.
+6. Create a new file in its place: `Set-Content "$t\copy.txt" "new"`. Then run
+   `cargo run -p oopsback-cli -- quarantine restore <ID>`. Expect a refusal, and
+   `copy.txt` still says "new".
+7. Delete that new `copy.txt` yourself, and restore again. Expect "Restored".
+8. `Get-Content "$t\copy.txt"` shows "OopsBack test", and
+   `Get-Content "$t\copy.txt" -Stream hidden` shows "hidden text".
+9. Delete the `OopsBackQuarantineTest` folder yourself.
 
-## Windows never deletes for good (G6)
+## Quarantine on a USB stick (SR-023)
 
-These are the cases that are not proven yet. **Pass both before switching on
-recycling.** A failed test loses only the test file.
+Use a stick with nothing important on it. If you can, test both FAT32 or exFAT, and
+NTFS. FAT32 and exFAT have no hidden data, so leave that part out there.
 
-**A. Recycle Bin switched off**
-
-1. Create the two files as above.
-2. Right-click the Recycle Bin, choose **Properties**, and select the drive of your
-   test folder. Write down the current setting. Choose **Don't move files to the
-   Recycle Bin**, then **Apply**. Files already in the bin stay there. Until step 4,
-   do not delete anything else.
-3. Run step 2 above, and type `1`, then `yes`. Expect `FAILED` with a reason, and
-   `copy.txt` **still in the folder**.
-4. Put the old setting back.
-
-**B. USB stick**
-
-1. On a stick with nothing important on it, create a folder with the two files, and
-   run `clean` on it with `--recycle`.
-2. Expect one of these, with `copy.txt` never lost:
-   - It is refused before the questions. This is normal on FAT32 and exFAT, which
-     cannot list hidden extra data. Then repeat with a stick formatted as NTFS.
-   - `FAILED`, and `copy.txt` is still there.
-   - `recycled`, and `copy.txt` can be restored from the Recycle Bin.
-
-If you ever see "it is gone, but not in the Recycle Bin", the test failed: leave
-recycling switched off.
+1. Do the test above with `$t` set to a folder on the stick, such as `E:\Test`.
+2. Expect the same results. The quarantine is now `E:\.oopsback-quarantine`.
+3. After step 4, take the stick out safely and run `quarantine list`. Expect no error.
+   Put it back in, and expect the file in the list again.

@@ -57,9 +57,9 @@ not prove safety, because one disk can hold several partitions.
 
 ### T4. Deleting the wrong file
 
-Real recycling is built but **switched off**: see G6. Without the `recycle-bin`
-build feature, the program contains no code that can delete a user file. Fixed
-gaps, all with tests:
+OopsBack has no code that permanently deletes a user's file, and `clippy.toml` bans
+the usual functions for it. `clean --quarantine` only moves files, and the move can be undone. See
+[ADR 0002](adr/0002-quarantine.md). Fixed gaps, all with tests:
 
 - **Links, junctions and short names.** Windows gives the real path first, and
   only that is compared with the protected folders. If it cannot, we refuse.
@@ -69,18 +69,17 @@ gaps, all with tests:
   as protected.
 - **The last copy.** The named file is always kept. If it cannot be checked,
   there is no plan. Hard links to it are recognised by identity and refused.
-- **Hidden extra data.** A file with alternate data streams is refused, except the
-  usual `Zone.Identifier` mark. PowerShell, which is part of Windows, lists them.
-  If it gives no clear answer, as on drives without NTFS, the file is refused.
+- **Hidden extra data.** Alternate data streams are not compared, so a copy can hold
+  some that the kept file lacks. They move with the file and come back with it.
 - **Files that programs need.** Refused: programs and installers, anything in a
   folder called `AppData`, `.git` or `node_modules`, and files directly next to an
   `.exe` or `.dll`. Only the top level of Downloads and Desktop is exempt from that
   last rule.
-- **Deleting without a person.** `--recycle` needs an interactive terminal, numbers
+- **Moving without a person.** `--quarantine` needs an interactive terminal, numbers
   from the list, and a typed "yes". Synced files need a second "yes". No option
   skips this.
 - **Old results, and changes that hide behind an old modified time.** Just before
-  each deletion, `execute` compares both files byte by byte.
+  each move, `execute` compares both files byte by byte.
 
 How `execute` checks each file:
 
@@ -89,46 +88,36 @@ How `execute` checks each file:
 2. Resolve the copy's path again. Refuse if it is protected or has moved.
 3. Open the copy so that nobody can change it. Check its size, time and identity.
 4. Compare both files byte by byte.
-5. Check again for hidden extra data.
-6. Only then give the `Deleter` a `VerifiedCopy`, which nothing else can create.
-7. Afterwards, ask Windows how many names the open file still has. A move to the
-   Recycle Bin does not change that number, but a permanent deletion lowers it. If
-   it is lower, warn and stop the whole run. The kept file has the same content.
+5. Only then hand over a `VerifiedCopy`, which nothing else can create.
+6. Save the record, and flush it to the disk.
+7. Move the file with one rename, which cannot overwrite or copy.
+8. Check that the file which arrived is the one we had open. If not, put it back.
+
+Records in quarantine are untrusted: another program could change one to send a file
+to the Startup folder, for example. Before a restore:
+
+- The ID must be 8 hexadecimal digits, so it cannot lead out of the quarantine.
+- The record may be at most 256 KiB, and every field is checked.
+- The original place must be one `clean` may use: on the same drive, not protected,
+  and not a program file. The folder must exist, and its real path must be exactly
+  the one in the record.
+- The size and hash must match. Nothing is ever overwritten.
 
 Open gaps:
 
-- **G1. The moment between the check and the deletion.** The Recycle Bin takes a
-  path, not an open file, so a path could in theory be redirected in between.
-  Holding the file open should stop most of this, because Windows normally
-  refuses to rename a folder that contains an open file. Recommendation: accept
-  the small remaining risk.
-- **G2. Hidden extra data:** closed, see above.
-- **G3. Drives without a Recycle Bin.** Part of G6.
+- **G1. The moment between the check and the move.** Mostly closed: if the path was
+  redirected in between, step 8 notices and puts the file back. A restore has a
+  similar moment, without that last check.
+- **G2, G3, G6, G7, G8.** Closed or no longer relevant, because the Recycle Bin is not
+  used.
 - **G4. Programs that need their own copy.** The rules above catch the common
-  cases, not all. The user always chooses each file.
-- **G5. Programs installed in unusual folders.** Mostly closed by the rule about
-  files next to a program. Data in a subfolder without a program is not caught.
-  Recommendation: later, let the user add protected folders.
-- **G6. Can Windows delete for good instead of recycling? Not fully proven, so
-  recycling is off.**
-  - Crate source: `trash` 5.4.2 only calls `ITransferSource::RecycleItem`. Versions
-    before 5.4.1 used `IFileOperation::DeleteItem`, which deletes for good when a
-    file cannot be recycled. The version is therefore pinned exactly.
-  - Windows documentation: `RecycleItem` is described only as "Recycle the item into
-    the provided recycle location". Permanent removal is a separate method,
-    `RemoveItem`. But no page says what `RecycleItem` does when it cannot recycle.
-  - The crate has tests for a file that is too large and for a network share. It
-    has none for a disabled bin or a USB drive.
-  - The check in step 7 notices a permanent deletion, but cannot prevent it.
-  - To close this: pass the tests for G6 in [MANUAL_TESTS.md](MANUAL_TESTS.md), or
-    run the same cases on a throwaway CI machine. Then the owner decides.
-- **G7. `trash` is unmaintained.** It was archived in December 2026, and 5.4.2 is the
-  last version. Its "successor" `trash2` was days old, with one publisher, when
-  checked on 2027-01-01. Recommendation: keep the pinned version for now, and look
-  again before the first release.
-- **G8. A full Recycle Bin.** Windows makes room by permanently removing the oldest
-  files in it. That can include files recycled a moment ago, if many large ones are
-  chosen. The program warns about this before the "yes", but cannot prevent it.
+  cases, not all. The user always chooses each file, and can put it back.
+- **G5. Programs installed in unusual folders.** Data in a subfolder without a program
+  is not caught. Recommendation: later, let the user add protected folders.
+- **G9. Other users of the computer.** On drives without the user's profile, they may
+  be able to see, change or delete quarantined files, as with other files there.
+- **G10. Quarantine is not a backup.** Other programs, or formatting the drive, can
+  still remove it.
 
 ### T5. Deletions that spread through cloud sync
 
@@ -147,7 +136,8 @@ up the disk or a paid connection.
   before opening it, and again before reading it. `search` never opens files.
 - Remaining risk: other cloud programs may not set these Windows attributes.
 
-Recycling a synced copy needs a second confirmation that names this risk.
+Moving a synced copy into quarantine takes it out of the synced folder, so it needs a
+second confirmation that names this risk.
 
 ### T6. Misuse of admin rights
 

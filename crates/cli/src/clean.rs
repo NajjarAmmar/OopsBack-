@@ -1,5 +1,5 @@
-//! `oopsback clean`: shows what a cleanup would do. With `--recycle` it asks
-//! which copies to move to the Recycle Bin, if that is switched on in this build.
+//! `oopsback clean`: shows what a cleanup would do. With `--quarantine` it asks
+//! which copies to move into quarantine.
 
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, stdin, stdout};
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use oopsback_cleanup::{
-    Deleter, FileCopy, Outcome, Plan, PlannedFile, Refusal, Warning, execute, preview,
+    FileCopy, Outcome, Plan, PlannedFile, Quarantine, Refusal, Warning, execute, preview,
 };
 use oopsback_core::Error;
 use oopsback_dedupe::{DuplicateFile, Report, find_copies};
@@ -15,35 +15,30 @@ use oopsback_dedupe::{DuplicateFile, Report, find_copies};
 use crate::output::{print, readable_path, readable_size, scan_exit_code, write_problems};
 
 pub const EXIT_CODES: &str = "\
-The file you name is always kept. Without --recycle this is only a preview.
+The file you name is always kept. Without --quarantine this is only a preview.
 
-With --recycle you choose copies from a numbered list and confirm by typing
-\"yes\". Files only ever go to the Recycle Bin. Real recycling is switched off in
-the normal build: see docs/THREAT_MODEL.md, G6.
+With --quarantine you choose copies from a numbered list and confirm by typing
+\"yes\". The files move to a private folder on the same drive, and nothing is
+deleted. \"oopsback quarantine restore <ID>\" puts one back.
 
 Exit codes:
   0  Finished, whether or not there are copies, or you cancelled
-  1  The file could not be checked, no folder could be scanned, or --recycle
+  1  The file could not be checked, no folder could be scanned, or --quarantine
      is not possible here
   2  The command was typed wrongly
   3  Finished, but some files were refused, skipped, failed or had a problem";
 
-pub fn run(file: &Path, folders: &[PathBuf], recycle: bool) -> Result<ExitCode, Error> {
+pub fn run(file: &Path, folders: &[PathBuf], quarantine: bool) -> Result<ExitCode, Error> {
     // Find out before a long scan, not after it.
-    let mut deleter = None;
-    if recycle {
+    let mut store = None;
+    if quarantine {
         // A script must never be able to answer the questions.
         if !stdin().is_terminal() || !stdout().is_terminal() {
             return Err(Error::Refused(
-                "--recycle needs a person at an interactive terminal",
+                "--quarantine needs a person at an interactive terminal",
             ));
         }
-        deleter = real_deleter();
-        if deleter.is_none() {
-            return Err(Error::Refused(
-                "real recycling is switched off in this build. Run clean without --recycle for a preview",
-            ));
-        }
+        store = Some(Quarantine::for_current_user()?);
     }
 
     let found = find_copies(file, folders)?;
@@ -58,21 +53,21 @@ pub fn run(file: &Path, folders: &[PathBuf], recycle: bool) -> Result<ExitCode, 
 
     let mut text = String::new();
     // Writing into a String cannot fail, so the result can be ignored.
-    let _ = write_text(&mut text, &plan, &found.report, recycle);
+    let _ = write_text(&mut text, &plan, &found.report, quarantine);
     print(&text)?;
     let code = exit_code(&plan, &found.report);
 
-    let Some(mut deleter) = deleter else {
+    let Some(store) = store else {
         return Ok(ExitCode::from(code));
     };
     let Some(chosen) = ask(&plan, &mut stdin().lock(), &mut print)? else {
-        print("Nothing was recycled.\n")?;
+        print("Nothing was moved.\n")?;
         return Ok(ExitCode::from(code));
     };
-    let outcomes = match execute(&chosen, deleter.as_mut()) {
+    let outcomes = match execute(&chosen, &store) {
         Ok(outcomes) => outcomes,
         Err(why) => {
-            eprintln!("oopsback: nothing was recycled. The file to keep failed its check: {why}");
+            eprintln!("oopsback: nothing was moved. The file to keep failed its check: {why}");
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -81,42 +76,31 @@ pub fn run(file: &Path, folders: &[PathBuf], recycle: bool) -> Result<ExitCode, 
     Ok(ExitCode::from(if all_done { code } else { 3 }))
 }
 
-#[cfg(feature = "recycle-bin")]
-fn real_deleter() -> Option<Box<dyn Deleter>> {
-    Some(Box::new(oopsback_cleanup::RecycleBin))
-}
-
-/// Without the feature there is nothing in the program that could delete.
-#[cfg(not(feature = "recycle-bin"))]
-fn real_deleter() -> Option<Box<dyn Deleter>> {
-    None
-}
-
-/// Asks which copies to recycle, and then for a "yes". Anything unexpected
+/// Asks which copies to move, and then for a "yes". Anything unexpected
 /// means no. Returns only what was chosen, or `None`.
 fn ask(
     plan: &Plan,
     input: &mut dyn BufRead,
     say: &mut dyn FnMut(&str) -> Result<(), Error>,
 ) -> Result<Option<Plan>, Error> {
-    if plan.delete.is_empty() {
+    if plan.to_move.is_empty() {
         return Ok(None);
     }
-    say("\nWhich copies should go to the Recycle Bin?\n\
+    say("\nWhich copies should go into quarantine?\n\
          Type their numbers, such as 1,3 - or press Enter to cancel: ")?;
     let Some(chosen) = numbers(&answer(input)?).and_then(|numbers| plan.select(&numbers)) else {
         say("No valid numbers.\n")?;
         return Ok(None);
     };
 
-    let mut text = String::from("\nThese files will go to the Recycle Bin:\n");
-    for name in chosen.delete.iter().flat_map(PlannedFile::names) {
+    let mut text = String::from("\nThese files will move into quarantine:\n");
+    for name in chosen.to_move.iter().flat_map(PlannedFile::names) {
         let _ = writeln!(text, "  {}", readable_path(name));
     }
     let _ = writeln!(
         text,
         "This one stays:\n  {}\n\
-         If the Recycle Bin is full, Windows permanently removes its oldest files.",
+         Nothing is deleted, so this does not free any space.",
         readable_path(&chosen.keep.info.path)
     );
     text.push_str("Type yes to continue: ");
@@ -126,7 +110,7 @@ fn ask(
     }
 
     let synced: Vec<&PlannedFile> = chosen
-        .delete
+        .to_move
         .iter()
         .filter(|file| file.warnings.contains(&Warning::CloudSynced))
         .collect();
@@ -154,7 +138,7 @@ fn answer(input: &mut dyn BufRead) -> Result<String, Error> {
 }
 
 /// Reads "1,3" or "1 3". One wrong part makes the whole answer invalid,
-/// because guessing what was meant could delete the wrong file.
+/// because guessing what was meant could move the wrong file.
 fn numbers(text: &str) -> Option<Vec<usize>> {
     text.split([',', ' '])
         .filter(|part| !part.is_empty())
@@ -167,23 +151,24 @@ fn outcome_text(outcomes: &[Outcome]) -> String {
     let mut counts = [0; 3];
     for outcome in outcomes {
         let (kind, label) = match &outcome.result {
-            Ok(()) => (0, "recycled"),
+            Ok(_) => (0, "quarantined"),
             // Windows tried and could not, as opposed to a check that said no.
-            Err(Refusal::DeleteFailed(_) | Refusal::DeletedForGood) => (2, "FAILED"),
+            Err(Refusal::MoveFailed(_)) => (2, "FAILED"),
             Err(_) => (1, "skipped"),
         };
         if let Some(count) = counts.get_mut(kind) {
             *count += 1;
         }
         let _ = writeln!(out, "  {label}: {}", readable_path(&outcome.path));
-        if let Err(why) = &outcome.result {
-            let _ = writeln!(out, "    {why}");
-        }
+        let _ = match &outcome.result {
+            Ok(id) => writeln!(out, "    to undo: oopsback quarantine restore {id}"),
+            Err(why) => writeln!(out, "    {why}"),
+        };
     }
-    let [recycled, skipped, failed] = counts;
+    let [moved, skipped, failed] = counts;
     let _ = writeln!(
         out,
-        "{recycled} recycled, {skipped} skipped, {failed} failed"
+        "{moved} quarantined, {skipped} skipped, {failed} failed"
     );
     out
 }
@@ -203,37 +188,42 @@ fn exit_code(plan: &Plan, report: &Report) -> u8 {
     }
 }
 
-fn write_text(out: &mut String, plan: &Plan, report: &Report, recycle: bool) -> std::fmt::Result {
-    if !recycle {
-        writeln!(out, "PREVIEW ONLY: nothing was deleted.\n")?;
+fn write_text(
+    out: &mut String,
+    plan: &Plan,
+    report: &Report,
+    quarantine: bool,
+) -> std::fmt::Result {
+    if !quarantine {
+        writeln!(out, "PREVIEW ONLY: nothing was moved.\n")?;
     }
     writeln!(out, "Would keep:")?;
     write_file(out, "  ", &plan.keep)?;
     writeln!(out)?;
 
-    if plan.delete.is_empty() {
-        writeln!(out, "Would delete: nothing")?;
+    if plan.to_move.is_empty() {
+        writeln!(out, "Could move into quarantine: nothing")?;
     } else {
         writeln!(
             out,
-            "Would delete {} of {} each, freeing {}:",
-            if plan.delete.len() == 1 {
+            "Could move {} of {} each into quarantine. They use {}:",
+            if plan.to_move.len() == 1 {
                 "1 copy".to_string()
             } else {
-                format!("{} copies", plan.delete.len())
+                format!("{} copies", plan.to_move.len())
             },
             readable_size(plan.keep.info.size),
-            readable_size(plan.reclaimable()),
+            readable_size(plan.extra_space()),
         )?;
-        for (index, file) in plan.delete.iter().enumerate() {
+        for (index, file) in plan.to_move.iter().enumerate() {
             write_file(out, &format!("  {}. ", index + 1), file)?;
             for warning in &file.warnings {
                 let text = match warning {
                     Warning::CloudSynced => {
-                        "in a cloud-synced folder: deleting it here may delete it on all devices"
+                        "in a cloud-synced folder: it may disappear from your other devices"
                     }
                     Warning::NamesElsewhere => {
-                        "has other hard links outside these folders: deleting it frees nothing"
+                        "has other hard links outside these folders, which stay"
                     }
                 };
                 writeln!(out, "    WARNING: {text}")?;
@@ -300,7 +290,7 @@ mod tests {
         let target = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\target");
         let temp = tempfile::tempdir_in(target).unwrap();
         let plan = sample(temp.path());
-        assert_eq!(plan.delete.len(), 2, "{plan:?}");
+        assert_eq!(plan.to_move.len(), 2, "{plan:?}");
         let mut shown = String::new();
         let chosen = ask(&plan, &mut typed.as_bytes(), &mut |text| {
             shown.push_str(text);
@@ -317,7 +307,7 @@ mod tests {
         };
         let names = chosen
             .unwrap()
-            .map(|plan| plan.delete.iter().map(name).collect());
+            .map(|plan| plan.to_move.iter().map(name).collect());
         (names, shown)
     }
 
@@ -367,24 +357,19 @@ mod tests {
             path: PathBuf::from(path),
             result,
         };
-        let failed = Refusal::DeleteFailed("the Recycle Bin is not available".to_string());
+        let failed = Refusal::MoveFailed("the drive is full".to_string());
         let text = outcome_text(&[
-            outcome("a", Ok(())),
+            outcome("a", Ok("3f9a1c07".to_string())),
             outcome("b", Err(Refusal::DifferentContent)),
             outcome("c", Err(failed)),
         ]);
         for part in [
-            "recycled: a\n",
+            "quarantined: a\n    to undo: oopsback quarantine restore 3f9a1c07",
             "skipped: b\n    its content is different",
-            "FAILED: c\n    the Recycle Bin is not available",
-            "1 recycled, 1 skipped, 1 failed",
+            "FAILED: c\n    the drive is full",
+            "1 quarantined, 1 skipped, 1 failed",
         ] {
             assert!(text.contains(part), "missing {part:?} in:\n{text}");
         }
-    }
-
-    #[test]
-    fn the_normal_build_has_no_real_deleter() {
-        assert_eq!(real_deleter().is_some(), cfg!(feature = "recycle-bin"));
     }
 }

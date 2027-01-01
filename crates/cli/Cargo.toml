@@ -33,10 +33,6 @@ serde_json.workspace = true
 # standard library knows nothing about dates or time zones.
 jiff.workspace = true
 
-[features]
-# OFF BY DEFAULT. See the same feature in crates/cleanup/Cargo.toml.
-recycle-bin = ["oopsback-cleanup/recycle-bin"]
-
 [dev-dependencies]
 # Temp folders that are removed even when a test fails.
 tempfile.workspace = true

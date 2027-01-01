@@ -14,23 +14,23 @@ Status:
 |---|---|---|
 | FR-001 | Search for files by name, type, size and date. | In place: `oopsback search`, without an index |
 | FR-002 | Find files with identical content. | In place: `oopsback dupes` |
-| FR-003 | Delete the extra copies of a file. | Partial: `oopsback clean` shows a preview. `--recycle` is built but switched off |
+| FR-003 | Remove the extra copies of a file, in a way that can be undone. | In place: `oopsback clean --quarantine`. Nothing is deleted |
 | FR-004 | List deleted files on a USB drive or SD card. | Planned |
 | FR-005 | Save recovered files to a folder the user chooses. | Planned |
 | FR-006 | Recover from FAT32 first, then exFAT and NTFS. | Planned |
 | FR-007 | Preview images before recovering them. | Planned |
 | FR-008 | Offer a desktop interface in Arabic (right to left) and English. | Planned |
-| FR-009 | Offer the features through the `oopsback` command. | Partial: `search` and `dupes` work, `clean` is a preview, `recover` says "not implemented yet" |
+| FR-009 | Offer the features through the `oopsback` command. | Partial: all but `recover` work, which says "not implemented yet" |
 
 ## Safety requirements
 
 | ID | Requirement | Status |
 |---|---|---|
 | SR-001 | Never save recovered files to the drive being scanned. Compare physical disks, not drive letters, and refuse if either disk is unknown. | Partial: `check_output_not_on_source` |
-| SR-002 | Deletion uses the Recycle Bin by default. | Built but switched off: see G6 in the [threat model](THREAT_MODEL.md). There is no other way to delete |
+| SR-002 | Deletion uses the Recycle Bin by default. | Replaced by SR-023: see [ADR 0002](adr/0002-quarantine.md) |
 | SR-003 | Deleting the last copy of a file needs explicit confirmation. | Stricter today: `clean` always keeps the named file, see SR-015 |
-| SR-004 | System and program folders are excluded from cleanup. Paths we do not understand count as protected. | In place for the preview: `is_protected_path` |
-| SR-005 | Before a real deletion, ask Windows for the final path, resolving links, junctions and short names such as `PROGRA~1`, then check it again. | In place: checked for the preview and again before each deletion |
+| SR-004 | System and program folders are excluded from cleanup. Paths we do not understand count as protected. | In place: `is_protected_path` |
+| SR-005 | Before a real deletion, ask Windows for the final path, resolving links, junctions and short names such as `PROGRA~1`, then check it again. | In place: checked for the preview and again before each move |
 | SR-006 | Warn before deleting from cloud-synced folders, because the deletion can spread to other devices. | In place, with a second confirmation. Some cloud programs cannot be recognised |
 | SR-007 | Only a small, separate, read-only helper gets admin rights. | Planned |
 | SR-008 | Never promise recovery. Tell the user that overwritten data is lost and that SSD TRIM may erase deleted data. | Planned in the app; stated in the README |
@@ -42,12 +42,16 @@ Status:
 | SR-014 | A file that changes during a scan is left out of the results and reported. | In place: compares size, modified time and identity |
 | SR-015 | A cleanup always keeps at least one copy. Hard links to one file count as one copy. | In place |
 | SR-016 | Just before each deletion, check the place, identity and content of both files again, and hold both open. | In place: `execute` |
-| SR-017 | No code can delete, move or recycle a real file until the owner approves it. | In place: the real `Deleter` is only built with the `recycle-bin` feature, which is off |
-| SR-018 | Never delete a file for good, not even as a fallback. If that happens anyway, notice it and stop. | Partial: not fully proven, see G6, so recycling is off |
-| SR-019 | Recycling needs an interactive terminal, chosen numbers and a typed "yes". No option skips this. | In place |
-| SR-020 | Refuse files with alternate data streams, except `Zone.Identifier`. | In place |
+| SR-017 | No code can delete, move or recycle a real file until the owner approves it. | In place: the owner approved moving into quarantine. No code deletes or recycles |
+| SR-018 | Never delete a file for good, not even as a fallback. If that happens anyway, notice it and stop. | In place: no code deletes user files, and `clippy.toml` bans it |
+| SR-019 | Moving copies away needs an interactive terminal, chosen numbers and a typed "yes". No option skips this. | In place |
+| SR-020 | Refuse files with alternate data streams, except `Zone.Identifier`. | Replaced by SR-025 |
 | SR-021 | Refuse program files, files in `AppData`, `.git` and `node_modules`, and files next to a program, except at the top of Downloads and Desktop. | In place |
-| SR-022 | Report every file as recycled, skipped or failed, with the reason. | In place |
+| SR-022 | Report every file as quarantined, skipped or failed, with the reason. | In place |
+| SR-023 | Move copies only by renaming, within one drive. Never copy and then delete. Never overwrite, in quarantine or on restore. | In place |
+| SR-024 | Save a record before each move, so that a crash at any moment leaves the file findable and restorable. Treat records as untrusted. | In place |
+| SR-025 | Alternate data streams survive the move and the restore. | In place |
+| SR-026 | `search`, `dupes` and `clean` skip quarantine folders. | In place |
 
 SR-004 and SR-005 belong together: a check on the path text alone is not enough.
 
