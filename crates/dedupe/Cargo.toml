@@ -5,18 +5,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+authors.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-# Only core: feature crates never depend on each other (see CLAUDE.md).
+# Only core and scan: feature crates never depend on each other (see CLAUDE.md).
 oopsback-core.workspace = true
-# Fast, collision-resistant hash, used to compare file contents.
-blake3.workspace = true
-# Asks Windows for a file's identity, to recognise hard links. The standard
-# library cannot do this yet, and calling Windows ourselves needs `unsafe`.
-winapi-util.workspace = true
+oopsback-scan.workspace = true
 
 [dev-dependencies]
 # Temp folders that are removed even when a test fails.

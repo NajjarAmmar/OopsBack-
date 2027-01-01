@@ -1,5 +1,7 @@
 # OopsBack
 
+By Ammar Najjar.
+
 A free Windows desktop tool, being built to:
 
 1. Search for files
@@ -7,9 +9,29 @@ A free Windows desktop tool, being built to:
 3. Safely delete a file and its other copies
 4. Recover deleted files from USB drives and SD cards
 
-**Status: early development.** Finding duplicate files works, from the command
-line. The other commands only print "not implemented yet". See the
-[roadmap](docs/ROADMAP.md).
+**Status: early development.** From the command line you can search for files,
+find duplicates, and preview a cleanup. Nothing can be deleted or recovered yet.
+See the [roadmap](docs/ROADMAP.md).
+
+## Search for files
+
+```powershell
+cargo run --release -p oopsback-cli -- search "C:\Users\me\Pictures" --type jpg,png --after 2026-01-31
+```
+
+This only reads names, sizes and dates. It never opens a file.
+
+| Option | Meaning |
+|---|---|
+| `--name <TEXT>` | Part of the file name, ignoring case. |
+| `--type <EXT>` | File extension, such as `jpg` or `jpg,png`. `--ext` is the same. |
+| `--min-size <BYTES>`, `--max-size <BYTES>` | Size limits. Both are included. |
+| `--after <DATE>` | Modified on this day or later, such as `2026-01-31`. |
+| `--before <DATE>` | Modified before this day. The day itself is not included. |
+| `--json` | Print JSON for other programs. Times are in UTC. |
+
+A file must match every filter you give. Online-only files are found too, and
+marked. Each search reads the folders again, so large ones take time.
 
 ## Find duplicate files
 
@@ -31,6 +53,9 @@ This only reads. It has no option to delete, move or change anything.
 | 2 | The command was typed wrongly. |
 | 3 | The scan finished, but left out files or folders that were unreadable, had vanished or had changed. |
 
+`search` and `clean` use the same exit codes. For `clean`, 3 can also mean that
+a copy was refused.
+
 Good to know:
 
 - Online-only files (OneDrive and similar) are skipped, never downloaded.
@@ -39,6 +64,31 @@ Good to know:
 - Programs may need their own copy of a file. A duplicate is not always safe to
   delete, above all in system and program folders.
 - In JSON, a name that is not valid Unicode appears as `{"utf16": [numbers]}`.
+
+## Preview a cleanup
+
+```powershell
+cargo run --release -p oopsback-cli -- clean "C:\Users\me\Pictures\cat.jpg" --in "D:\Backup"
+```
+
+This finds identical copies of `cat.jpg` and shows what a cleanup would delete.
+**It is only a preview, and nothing is deleted.**
+
+- The file you name is always kept.
+- Files in system, program and settings folders are refused, and so are network
+  locations and any path whose real location is unknown.
+- Also refused: programs and installers, files in `AppData`, `.git` or
+  `node_modules`, files next to an `.exe` or `.dll`, and files with hidden extra
+  data. Files at the top level of Downloads and Desktop may lie next to a program.
+- Copies in cloud-synced folders get a warning, because a deletion can spread to
+  your other devices. Not every cloud program can be recognised.
+
+### Recycling copies
+
+`clean --recycle` lets you choose copies by number and asks you to type "yes". It
+is made to use only the Recycle Bin. **It is switched off in the normal build**,
+because we cannot yet prove that Windows never deletes for good when a file cannot
+be recycled. See G6 in the [threat model](docs/THREAT_MODEL.md).
 
 ## Privacy
 

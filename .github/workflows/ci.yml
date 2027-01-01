@@ -34,5 +34,10 @@ jobs:
       - name: Clippy, warnings are errors
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Real recycling is off in the normal build. This only checks that its code
+      # still compiles cleanly. Nothing is recycled.
+      - name: Clippy with all features
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
       - name: Tests
         run: cargo test --workspace --locked

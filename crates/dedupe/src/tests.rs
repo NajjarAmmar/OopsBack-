@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::compare::PREFIX_LEN;
-use crate::file_check::{OFFLINE, RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN, windows_attributes};
+use oopsback_scan::{OFFLINE, RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN};
 
 struct Folder(TempDir);
 
@@ -465,4 +465,41 @@ fn groups_that_free_most_space_come_first() {
     let freed: Vec<u64> = report.groups.iter().map(|g| g.reclaimable()).collect();
     assert_eq!(freed, [12, 7]);
     assert_eq!(report.reclaimable(), 19);
+}
+
+#[test]
+fn copies_of_one_file_are_found_and_its_hard_links_are_not_copies() {
+    let folder = Folder::new();
+    let outside = Folder::new();
+    let chosen = folder.file("m", b"hello");
+    let link = folder.path().join("a-link");
+    fs::hard_link(&chosen, &link).unwrap();
+    let copy = folder.file("copy", b"hello");
+    folder.file("x", b"world");
+    folder.file("y", b"world");
+
+    // Inside the scanned folder, where it must not become its own copy.
+    let found = find_copies(&chosen, &[folder.path()]).unwrap();
+    assert_eq!(found.file.info.path, chosen);
+    assert_eq!(found.file.other_names, [link]);
+    let paths: Vec<_> = found.copies.iter().map(|f| f.info.path.clone()).collect();
+    assert_eq!(paths, [copy]);
+
+    // And outside it.
+    let other = outside.file("other", b"hello");
+    let found = find_copies(&other, &[folder.path()]).unwrap();
+    assert_eq!(found.copies.len(), 2);
+}
+
+#[test]
+fn copies_are_refused_for_empty_online_only_and_missing_files() {
+    let folder = Folder::new();
+    let empty = folder.file("empty", b"");
+    assert!(find_copies(&empty, &[folder.path()]).is_err());
+    assert!(find_copies(&folder.path(), &[folder.path()]).is_err());
+    assert!(find_copies(&folder.path().join("missing"), &[folder.path()]).is_err());
+
+    let cloud = folder.file("cloud", b"hello");
+    let fake = |_: &Path, _: &Metadata| RECALL_ON_DATA_ACCESS;
+    assert!(copies::find_copies_with(&cloud, &[folder.path()], &fake).is_err());
 }

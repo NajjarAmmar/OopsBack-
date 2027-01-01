@@ -17,6 +17,11 @@ use std::path::Path;
 /// programs can be installed on any drive.
 const PROTECTED_TOP_LEVEL: &[&str] = &[
     "Windows",
+    // The previous Windows, which is needed to go back after an upgrade.
+    "Windows.old",
+    "$Windows.~BT",
+    "$Windows.~WS",
+    "$SysReset",
     "Program Files",
     "Program Files (x86)",
     "ProgramData",
@@ -133,6 +138,9 @@ fn is_protected_location(components: &[String]) -> bool {
     {
         return true;
     }
+    if top.eq_ignore_ascii_case("Users") && is_protected_in_users(components) {
+        return true;
+    }
     // `C:\Users\<anyone>\AppData` holds per-user installed programs and
     // app settings, so it counts as a program folder.
     if let [users, _name, appdata, ..] = components
@@ -142,6 +150,20 @@ fn is_protected_location(components: &[String]) -> bool {
         return true;
     }
     false
+}
+
+/// Checks a path that starts with `C:\Users`.
+fn is_protected_in_users(components: &[String]) -> bool {
+    match components {
+        // `C:\Users` itself, or someone's whole profile folder.
+        [_] | [_, _] => true,
+        // The template Windows copies for every new user.
+        [_, name, ..] if name.eq_ignore_ascii_case("Default") => true,
+        // NTUSER.DAT holds the user's settings. Without it they cannot sign in
+        // properly. Its log files start the same way.
+        [_, _, file] => file.to_ascii_lowercase().starts_with("ntuser."),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -165,6 +187,21 @@ mod tests {
         assert!(protected(r"D:\Program Files\Game"));
         // The drive root itself.
         assert!(protected(r"C:\"));
+    }
+
+    #[test]
+    fn user_profiles_and_the_previous_windows_are_protected() {
+        assert!(protected(r"C:\Users"));
+        assert!(protected(r"C:\Users\test"));
+        assert!(protected(r"c:\users\Default\Documents\a.txt"));
+        assert!(protected(r"C:\Users\test\NTUSER.DAT"));
+        assert!(protected(r"C:\Users\test\ntuser.dat.LOG1"));
+        assert!(protected(r"C:\Windows.old\Users\test\a.txt"));
+        assert!(protected(r"C:\$Windows.~BT\a.txt"));
+
+        assert!(!protected(r"C:\Users\test\a.txt"));
+        assert!(!protected(r"C:\Users\Public\Documents\a.txt"));
+        assert!(!protected(r"C:\Users\test\Documents\ntuser.dat"));
     }
 
     #[test]

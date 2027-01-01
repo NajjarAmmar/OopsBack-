@@ -10,17 +10,19 @@
 #![forbid(unsafe_code)]
 
 mod compare;
-mod file_check;
+mod copies;
 mod walk;
 
 #[cfg(test)]
 mod tests;
 
-use std::io;
 use std::path::{Path, PathBuf};
 
-use file_check::{AttributeReader, Stopped};
 use oopsback_core::FileInfo;
+use oopsback_scan::{AttributeReader, Stopped, windows_attributes};
+
+pub use copies::{Copies, find_copies};
+pub use oopsback_scan::{Problem, Reason};
 
 /// What the caller can choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,24 +69,6 @@ impl DuplicateGroup {
     }
 }
 
-/// Why a file or folder is missing from the results.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reason {
-    /// Locked, no permission, damaged and so on. Holds the message to show.
-    Unreadable(String),
-    /// It was there when we listed it, and gone when we came to read it.
-    Vanished,
-    /// Its size, modified time or identity changed during the scan.
-    Changed,
-}
-
-/// A file or folder we had to leave out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Problem {
-    pub path: PathBuf,
-    pub reason: Reason,
-}
-
 /// Everything one scan found, including what it skipped and why.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
@@ -116,28 +100,10 @@ impl Report {
             .fold(0, |sum, group| sum.saturating_add(group.reclaimable()))
     }
 
-    fn problem(&mut self, path: &Path, reason: Reason) {
-        let path = path.to_path_buf();
-        self.problems.push(Problem { path, reason });
-    }
-
-    fn io_problem(&mut self, path: &Path, err: &io::Error) {
-        self.problem(path, Reason::from_io(err));
-    }
-
     fn stopped(&mut self, path: &Path, why: Stopped) {
         match why {
             Stopped::OnlineOnly => self.online_only_files += 1,
-            Stopped::Problem(reason) => self.problem(path, reason),
-        }
-    }
-}
-
-impl Reason {
-    fn from_io(err: &io::Error) -> Self {
-        match err.kind() {
-            io::ErrorKind::NotFound => Reason::Vanished,
-            _ => Reason::Unreadable(err.to_string()),
+            Stopped::Problem(reason) => self.problems.push(Problem::new(path, reason)),
         }
     }
 }
@@ -147,7 +113,7 @@ impl Reason {
 /// This returns no `Result`: one bad file must not hide the other findings,
 /// so every failure is listed in `Report::problems` instead.
 pub fn find_duplicates(folders: &[PathBuf], options: &Options) -> Report {
-    find_with(folders, options, &file_check::windows_attributes)
+    find_with(folders, options, &windows_attributes)
 }
 
 /// The real work. Tests call this with a fake `attributes` function, because

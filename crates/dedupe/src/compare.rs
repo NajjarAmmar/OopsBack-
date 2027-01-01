@@ -2,13 +2,13 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, Read};
 
-use blake3::{Hash, Hasher};
 use oopsback_core::FileInfo;
+use oopsback_scan::{
+    AttributeReader, FileId, Hash, OpenFile, Reason, Stopped, hash_start, open_unchanged,
+};
 
-use crate::file_check::{self, AttributeReader, FileId, OpenFile, Stopped};
-use crate::{DuplicateFile, DuplicateGroup, Reason, Report};
+use crate::{DuplicateFile, DuplicateGroup, Report};
 
 /// How much of each file to read before deciding whether to read all of it.
 pub const PREFIX_LEN: u64 = 16 * 1024;
@@ -60,7 +60,7 @@ fn group_by_prefix(
 ) -> Vec<Vec<Candidate>> {
     let mut by_id: HashMap<FileId, (Hash, Candidate)> = HashMap::new();
     for info in files {
-        let mut open = match file_check::open_unchanged(&info, attributes) {
+        let mut open = match open_unchanged(&info, attributes) {
             Ok(open) => open,
             Err(why) => {
                 report.stopped(&info.path, why);
@@ -121,24 +121,6 @@ fn groups_of_two_or_more(
     by_hash.into_values().filter(|g| g.len() >= 2).collect()
 }
 
-/// Hashes the first `len` bytes, or the whole file if it is shorter.
-fn hash_start(expected: &FileInfo, open: &mut OpenFile, len: u64) -> Result<Hash, Stopped> {
-    let wanted = len.min(expected.size);
-    let hash = hash_exactly(&mut open.file, wanted)?;
-    file_check::still_unchanged(expected, open)?;
-    // Too few bytes means the file was cut short while we were reading it.
-    hash.ok_or(Stopped::Problem(Reason::Changed))
-}
-
-/// Hashes exactly `len` bytes, or returns `None` if there are fewer.
-fn hash_exactly(source: impl Read, len: u64) -> io::Result<Option<Hash>> {
-    let mut hasher = Hasher::new();
-    // `update_reader` reads in small chunks, so memory use stays the same for
-    // any file size. `take` stops us chasing a file that keeps growing.
-    hasher.update_reader(source.take(len))?;
-    Ok((hasher.count() == len).then(|| hasher.finalize()))
-}
-
 /// Like `open_unchanged`, and also checks that the path still leads to the
 /// same file, not to a new one with an equal size and time.
 fn open_same(
@@ -146,7 +128,7 @@ fn open_same(
     id: FileId,
     attributes: AttributeReader,
 ) -> Result<OpenFile, Stopped> {
-    let open = file_check::open_unchanged(info, attributes)?;
+    let open = open_unchanged(info, attributes)?;
     if open.id == id {
         Ok(open)
     } else {

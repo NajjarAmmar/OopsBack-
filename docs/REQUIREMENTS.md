@@ -12,34 +12,42 @@ Status:
 
 | ID | Requirement | Status |
 |---|---|---|
-| FR-001 | Search for files by name, type, size and date. | Planned |
+| FR-001 | Search for files by name, type, size and date. | In place: `oopsback search`, without an index |
 | FR-002 | Find files with identical content. | In place: `oopsback dupes` |
-| FR-003 | Delete a file and its identical copies. | Planned |
+| FR-003 | Delete the extra copies of a file. | Partial: `oopsback clean` shows a preview. `--recycle` is built but switched off |
 | FR-004 | List deleted files on a USB drive or SD card. | Planned |
 | FR-005 | Save recovered files to a folder the user chooses. | Planned |
 | FR-006 | Recover from FAT32 first, then exFAT and NTFS. | Planned |
 | FR-007 | Preview images before recovering them. | Planned |
 | FR-008 | Offer a desktop interface in Arabic (right to left) and English. | Planned |
-| FR-009 | Offer the features through the `oopsback` command. | Partial: `dupes` works, the others say "not implemented yet" |
+| FR-009 | Offer the features through the `oopsback` command. | Partial: `search` and `dupes` work, `clean` is a preview, `recover` says "not implemented yet" |
 
 ## Safety requirements
 
 | ID | Requirement | Status |
 |---|---|---|
 | SR-001 | Never save recovered files to the drive being scanned. Compare physical disks, not drive letters, and refuse if either disk is unknown. | Partial: `check_output_not_on_source` |
-| SR-002 | Deletion uses the Recycle Bin by default. | Planned |
-| SR-003 | Deleting the last copy of a file needs explicit confirmation. | Planned |
-| SR-004 | System and program folders are excluded from cleanup. Paths we do not understand count as protected. | Partial: `is_protected_path` |
-| SR-005 | Before a real deletion, ask Windows for the final path, resolving links, junctions and short names such as `PROGRA~1`, then check it again. | Planned |
-| SR-006 | Warn before deleting from cloud-synced folders, because the deletion can spread to other devices. | Planned |
+| SR-002 | Deletion uses the Recycle Bin by default. | Built but switched off: see G6 in the [threat model](THREAT_MODEL.md). There is no other way to delete |
+| SR-003 | Deleting the last copy of a file needs explicit confirmation. | Stricter today: `clean` always keeps the named file, see SR-015 |
+| SR-004 | System and program folders are excluded from cleanup. Paths we do not understand count as protected. | In place for the preview: `is_protected_path` |
+| SR-005 | Before a real deletion, ask Windows for the final path, resolving links, junctions and short names such as `PROGRA~1`, then check it again. | In place: checked for the preview and again before each deletion |
+| SR-006 | Warn before deleting from cloud-synced folders, because the deletion can spread to other devices. | In place, with a second confirmation. Some cloud programs cannot be recognised |
 | SR-007 | Only a small, separate, read-only helper gets admin rights. | Planned |
 | SR-008 | Never promise recovery. Tell the user that overwritten data is lost and that SSD TRIM may erase deleted data. | Planned in the app; stated in the README |
 | SR-009 | The recovery crate has no function that writes to the source drive. | In place |
 | SR-010 | Recovered file names are untrusted and never write outside the chosen output folder. | Planned |
-| SR-011 | Finding duplicates only reads. It has no option to delete, move or write. | In place |
+| SR-011 | Searching and finding duplicates only read. They have no option to delete, move or write. | In place |
 | SR-012 | A scan never downloads online-only files. Check the Windows attributes before opening a file. | In place: tested with fake attributes; real OneDrive needs the [manual test](MANUAL_TESTS.md) |
 | SR-013 | A scan does not follow symbolic links or junctions, and does not count hard links as copies. | In place |
 | SR-014 | A file that changes during a scan is left out of the results and reported. | In place: compares size, modified time and identity |
+| SR-015 | A cleanup always keeps at least one copy. Hard links to one file count as one copy. | In place |
+| SR-016 | Just before each deletion, check the place, identity and content of both files again, and hold both open. | In place: `execute` |
+| SR-017 | No code can delete, move or recycle a real file until the owner approves it. | In place: the real `Deleter` is only built with the `recycle-bin` feature, which is off |
+| SR-018 | Never delete a file for good, not even as a fallback. If that happens anyway, notice it and stop. | Partial: not fully proven, see G6, so recycling is off |
+| SR-019 | Recycling needs an interactive terminal, chosen numbers and a typed "yes". No option skips this. | In place |
+| SR-020 | Refuse files with alternate data streams, except `Zone.Identifier`. | In place |
+| SR-021 | Refuse program files, files in `AppData`, `.git` and `node_modules`, and files next to a program, except at the top of Downloads and Desktop. | In place |
+| SR-022 | Report every file as recycled, skipped or failed, with the reason. | In place |
 
 SR-004 and SR-005 belong together: a check on the path text alone is not enough.
 
@@ -50,8 +58,8 @@ SR-004 and SR-005 belong together: a check on the path text alone is not enough.
 | NFR-001 | No network access and no telemetry. All data stays on the device. | In place |
 | NFR-002 | No `unsafe` code in our crates. | In place: compiler lint |
 | NFR-003 | Bad disk data causes an error, never a panic. Every size and offset is checked. | Partial: `checked_range` and lints |
-| NFR-004 | Feature crates depend only on `core`. | In place |
+| NFR-004 | Feature crates depend only on `core` and `scan`. | In place |
 | NFR-005 | Tests never open a real disk or touch real user files. | In place |
-| NFR-006 | Every push and pull request is checked on Windows for formatting, lints and tests. | In place once the CI workflow is pushed |
+| NFR-006 | Every push and pull request is checked on Windows for formatting, lints and tests. | In place |
 | NFR-007 | Builds are repeatable: the Rust version and all dependencies are pinned. | In place |
 | NFR-008 | One locked, unreadable or vanished file does not stop a scan. It is reported at the end. | In place |

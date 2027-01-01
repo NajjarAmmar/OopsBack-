@@ -4,8 +4,13 @@ Each step starts only when the owner says so. No dates are promised.
 
 - [x] **0. Skeleton**: workspace, shared types, safety checks, docs and CI.
 - [x] **1. Duplicate finder (CLI)**: compare files by content with BLAKE3.
-- [ ] **2. Search and safe deletion**: SQLite FTS5 index, Recycle Bin, and the
-  deletion rules SR-002 to SR-006 in [REQUIREMENTS.md](REQUIREMENTS.md).
+- [ ] **2. Search and safe deletion**
+  - [x] Search by name, type, size and date, reading the disk each time.
+  - [x] Cleanup preview: `oopsback clean`.
+  - [x] The checks that run just before a deletion, tested with a fake.
+  - [x] `clean --recycle`: questions, checks and report. Built, but switched off.
+  - [ ] Switch on real recycling. See the list below.
+  - [ ] Search index with SQLite FTS5, if live search proves too slow.
 - [ ] **3. Desktop interface**: Tauri 2, in Arabic (right to left) and English.
 - [ ] **4. FAT32 recovery**: from disk images first, then real USB drives.
 - [ ] **5. More recovery**: exFAT, NTFS and image preview.
@@ -20,11 +25,14 @@ Each step starts only when the owner says so. No dates are promised.
 
 ## Required before real deletion (step 2)
 
-- [ ] Compare contents again just before deleting. Never trust an old scan.
-- [ ] Decide what to do with files that carry alternate data streams (T4).
-- [ ] Resolve links, junctions and short names, then check the path again (SR-005).
-- [ ] Decide on the known gaps listed under T4 in
+- [x] Compare contents again just before deleting. Never trust an old scan.
+- [x] Resolve links, junctions and short names, then check the path again (SR-005).
+- [x] Protect `C:\Users`, user profiles and `C:\Windows.old`.
+- [x] Show what will happen and ask before deleting anything.
+- [x] Refuse hidden extra data, program files and files that belong to programs.
+- [ ] Prove that Windows never deletes for good instead of recycling: G6 in
   [THREAT_MODEL.md](THREAT_MODEL.md).
+- [ ] The owner decides on G1, G7 and G8, and switches on the `recycle-bin` feature.
 
 ## Required before recovery saves files (step 4)
 

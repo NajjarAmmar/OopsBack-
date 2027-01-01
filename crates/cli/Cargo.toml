@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+authors.workspace = true
 
 # The command people type is `oopsback`, not `oopsback-cli`.
 [[bin]]
@@ -17,6 +18,7 @@ workspace = true
 [dependencies]
 # The cli is the only crate that connects the feature crates together.
 oopsback-core.workspace = true
+oopsback-scan.workspace = true
 oopsback-search.workspace = true
 oopsback-dedupe.workspace = true
 oopsback-cleanup.workspace = true
@@ -27,6 +29,13 @@ clap.workspace = true
 # Writes --json output. File names can hold quotes and backslashes, and
 # escaping them by hand is easy to get wrong.
 serde_json.workspace = true
+# Turns dates people type, in their own time zone, into exact moments. The
+# standard library knows nothing about dates or time zones.
+jiff.workspace = true
+
+[features]
+# OFF BY DEFAULT. See the same feature in crates/cleanup/Cargo.toml.
+recycle-bin = ["oopsback-cleanup/recycle-bin"]
 
 [dev-dependencies]
 # Temp folders that are removed even when a test fails.

@@ -12,10 +12,13 @@ rust-version = "1.101.0"
 # Licence not decided yet (see docs/ROADMAP.md). `publish = false` stops an
 # accidental upload to crates.io before that decision is made.
 publish = false
+authors = ["Ammar Najjar"]
 
 [workspace.dependencies]
-# Internal crates. Feature crates may depend only on core; only cli uses the rest.
+# Internal crates. Feature crates may depend only on core and scan; only cli
+# uses the rest.
 oopsback-core = { path = "crates/core" }
+oopsback-scan = { path = "crates/scan" }
 oopsback-search = { path = "crates/search" }
 oopsback-dedupe = { path = "crates/dedupe" }
 oopsback-cleanup = { path = "crates/cleanup" }
@@ -26,6 +29,9 @@ clap = { version = "4", features = ["derive"] }
 blake3 = "1"
 winapi-util = "0.1"
 serde_json = "1"
+jiff = "1"
+# Exactly this version: its source was checked, see docs/THREAT_MODEL.md (G6).
+trash = { version = "=5.4.2", default-features = false, features = ["coinit_apartmentthreaded"] }
 # Used by tests only.
 tempfile = "3"
 

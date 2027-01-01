@@ -1,9 +1,10 @@
-//! The only place that opens files. Everything that must be true before and
+//! The only place that opens user files. Everything that must be true before and
 //! after reading a file is checked here.
 
-use std::fs::{self, File, Metadata};
+use std::fs::File;
+use std::fs::{self, Metadata, OpenOptions};
 use std::io;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 use oopsback_core::FileInfo;
@@ -15,6 +16,8 @@ use crate::Reason;
 pub const OFFLINE: u32 = 0x0000_1000;
 pub const RECALL_ON_OPEN: u32 = 0x0004_0000;
 pub const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+/// "Always keep on this device": the content is here, but a cloud syncs it.
+pub const PINNED: u32 = 0x0008_0000;
 
 /// A function that returns a file's Windows attributes. `dyn Fn` means "any
 /// function of this shape", which is how tests swap in a fake one.
@@ -51,6 +54,28 @@ pub struct FileId {
     index: u64,
 }
 
+/// What other programs may do to a file while we have it open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// Anything. A scan must not get in the way of other programs.
+    Everything,
+    /// Read, rename or delete, but not change the content.
+    NoWriting,
+    /// Only read.
+    ReadOnly,
+}
+
+impl Sharing {
+    /// The flags Windows uses: 1 = read, 2 = write, 4 = delete or rename.
+    fn flags(self) -> u32 {
+        match self {
+            Sharing::Everything => 1 | 2 | 4,
+            Sharing::NoWriting => 1 | 4,
+            Sharing::ReadOnly => 1,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct OpenFile {
     pub file: File,
@@ -65,13 +90,25 @@ pub fn open_unchanged(
     expected: &FileInfo,
     attributes: AttributeReader,
 ) -> Result<OpenFile, Stopped> {
+    open_unchanged_sharing(expected, attributes, Sharing::Everything)
+}
+
+/// The same, but also limits what other programs can do while it is open.
+pub fn open_unchanged_sharing(
+    expected: &FileInfo,
+    attributes: AttributeReader,
+    sharing: Sharing,
+) -> Result<OpenFile, Stopped> {
     let path = &expected.path;
     // `symlink_metadata` reads the attributes without opening the content, and
     // looks at a link itself rather than its target. We ask again here because
     // OneDrive may have moved the file to the cloud since we listed it.
     check(expected, path, &fs::symlink_metadata(path)?, attributes)?;
 
-    let file = File::open(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(sharing.flags())
+        .open(path)?;
     // The path could have been swapped between those two calls, so check what
     // we actually opened. Nothing has been read yet.
     check(expected, path, &file.metadata()?, attributes)?;
@@ -91,6 +128,15 @@ pub fn open_unchanged(
         names: info.number_of_links(),
         file,
     })
+}
+
+impl OpenFile {
+    /// How many names the file has now. Moving it, even to the Recycle Bin,
+    /// leaves this number alone. Deleting a name for good lowers it, even
+    /// while we still have the file open.
+    pub fn names_now(&self) -> io::Result<u64> {
+        Ok(winapi_util::file::information(&self.file)?.number_of_links())
+    }
 }
 
 /// Checks that an open file did not change while we were reading it.
