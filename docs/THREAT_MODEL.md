@@ -66,7 +66,14 @@ not prove safety, because one disk can hold several partitions.
   contents again just before deleting, use the Recycle Bin by default, and ask
   before deleting the last copy.
 - Two paths can be hard links to the same file. They are not separate copies, and
-  must not be counted as a spare.
+  must not be counted as a spare. Exists: `dupes` compares file identities, and
+  leaves a file out if the drive gives no identity.
+- A list of duplicates is out of date as soon as it is printed. `dupes` checks
+  every result once more at the end, but cleanup must still compare the contents
+  itself. A program can also change a file and put its old time back, which
+  `dupes` cannot see.
+- `dupes` compares only the main content. Hidden extra data that NTFS can attach
+  to a file (alternate data streams) is ignored, so cleanup must decide on it.
 - Known gaps in the text check: `C:\Users` itself and `C:\Windows.old` are not on
   the protected list. Decide on these before real deletion is added.
 
@@ -76,6 +83,13 @@ Deleting from a synced folder such as OneDrive can delete the file on every
 device.
 
 - Planned: detect these folders and warn first.
+
+Reading can do harm too: opening an online-only file downloads it, which can use
+up the disk or a paid connection.
+
+- Exists: `dupes` checks the attributes when listing a file, again before opening
+  it, and again before reading it. It skips online-only files and folders.
+- Remaining risk: other cloud programs may not set these Windows attributes.
 
 ### T6. Misuse of admin rights
 
@@ -93,8 +107,17 @@ does more damage.
 
 ### T8. Attacks through dependencies or CI
 
-- Exists: one direct dependency (`clap`), exact versions in `Cargo.lock`, CI with
-  read-only permission, and `actions/checkout` pinned to a full commit SHA.
+- Exists: few direct dependencies, each with a reason in
+  [CLAUDE.md](../CLAUDE.md), exact versions in `Cargo.lock`, CI with read-only
+  permission, and `actions/checkout` pinned to a full commit SHA.
+
+### T9. File names that attack the terminal
+
+A file name can contain control characters that the terminal obeys, or direction
+marks that make `gpj.exe` look like `exe.jpg`.
+
+- Exists: `dupes` shows these characters as codes such as `\u{202e}`. Normal
+  Arabic names are not affected.
 
 ## Out of scope
 

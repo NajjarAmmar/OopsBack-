@@ -1,8 +1,8 @@
 # OopsBack: rules for working on this code
 
 OopsBack is a Windows tool to search for files, find duplicates, delete copies
-safely, and recover deleted files from USB drives and SD cards. It is a skeleton
-today: see `docs/ROADMAP.md` for what comes next.
+safely, and recover deleted files from USB drives and SD cards. Only the
+duplicate finder works today: see `docs/ROADMAP.md` for what comes next.
 
 ## Rules
 
@@ -60,6 +60,10 @@ Safety rules have IDs in `docs/REQUIREMENTS.md`. Threats are in
 | Crate | Used in | Why |
 |---|---|---|
 | `clap` | `cli` only | Parses arguments and writes `--help`. Parsing by hand is easy to get wrong. |
+| `blake3` | `dedupe` only | Fast, collision-resistant hash for comparing file contents. |
+| `winapi-util` | `dedupe` only | Gives a file's identity, to recognise hard links. Doing it ourselves needs `unsafe`. |
+| `serde_json` | `cli` only | Writes `--json`. Escaping file names by hand is easy to get wrong. |
+| `tempfile` | tests only | Temp folders that are removed even when a test fails. |
 
 `Cargo.lock` is committed, so every machine builds the same versions.
 

@@ -23,6 +23,11 @@ oopsback-recovery = { path = "crates/recovery" }
 
 # External crates. Each one must be justified in CLAUDE.md before it is added.
 clap = { version = "4", features = ["derive"] }
+blake3 = "1"
+winapi-util = "0.1"
+serde_json = "1"
+# Used by tests only.
+tempfile = "3"
 
 [workspace.lints.rust]
 # Forbid (not just deny) so no crate can switch it back on with #[allow].

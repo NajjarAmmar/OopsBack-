@@ -3,7 +3,7 @@
 Each step starts only when the owner says so. No dates are promised.
 
 - [x] **0. Skeleton**: workspace, shared types, safety checks, docs and CI.
-- [ ] **1. Duplicate finder (CLI)**: compare files by content with BLAKE3.
+- [x] **1. Duplicate finder (CLI)**: compare files by content with BLAKE3.
 - [ ] **2. Search and safe deletion**: SQLite FTS5 index, Recycle Bin, and the
   deletion rules SR-002 to SR-006 in [REQUIREMENTS.md](REQUIREMENTS.md).
 - [ ] **3. Desktop interface**: Tauri 2, in Arabic (right to left) and English.
@@ -20,6 +20,8 @@ Each step starts only when the owner says so. No dates are promised.
 
 ## Required before real deletion (step 2)
 
+- [ ] Compare contents again just before deleting. Never trust an old scan.
+- [ ] Decide what to do with files that carry alternate data streams (T4).
 - [ ] Resolve links, junctions and short names, then check the path again (SR-005).
 - [ ] Decide on the known gaps listed under T4 in
   [THREAT_MODEL.md](THREAT_MODEL.md).
