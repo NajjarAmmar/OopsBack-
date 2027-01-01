@@ -284,15 +284,21 @@ fn junctions_are_not_followed() {
 fn symbolic_links_are_not_followed() {
     let folder = Folder::new();
     let a = folder.file("a", b"hello");
-    match std::os::windows::fs::symlink_file(&a, folder.path().join("link")) {
-        Ok(()) => assert_eq!(folder.scan().links, 1),
-        // Windows allows symbolic links only to admins or in Developer Mode.
-        // GitHub's CI machines have that right, so the check does run there.
-        Err(err) if err.raw_os_error() == Some(1314) => {
-            eprintln!("NOT TESTED: no right to create symbolic links");
+    // Windows allows symbolic links only to admins or in Developer Mode.
+    if let Err(err) = std::os::windows::fs::symlink_file(&a, folder.path().join("link")) {
+        // On CI nobody would notice a skipped check, so there it is a failure.
+        if std::env::var_os("CI").is_some() {
+            panic!("CI must be able to create symbolic links: {err}");
         }
-        Err(err) => panic!("{err}"),
+        // Not `eprintln!`: cargo hides what a passing test prints that way.
+        let message = format!("\nSKIPPED symbolic_links_are_not_followed: {err}\n");
+        std::io::Write::write_all(&mut std::io::stderr(), message.as_bytes()).unwrap();
+        return;
     }
+    let report = folder.scan();
+    assert_eq!(report.links, 1);
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.groups, []);
 }
 
 #[test]

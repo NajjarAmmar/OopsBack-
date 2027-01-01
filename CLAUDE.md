@@ -4,10 +4,23 @@ OopsBack is a Windows tool to search for files, find duplicates, delete copies
 safely, and recover deleted files from USB drives and SD cards. Only the
 duplicate finder works today: see `docs/ROADMAP.md` for what comes next.
 
+## Git: only the owner commits and pushes
+
+- NEVER run `git push`, in any form. Only the owner pushes, using GitHub Desktop.
+- NEVER commit, merge, rebase, reset, tag, or create, switch or delete branches.
+- NEVER run `gh`, and never open or merge a pull request.
+- Reading is allowed: `git status`, `git diff`, `git log`,
+  `git branch --show-current`.
+- If a task seems to need one of these forbidden actions, do not do it. Tell the
+  owner what to do in GitHub Desktop.
+- At the end of the work, suggest the commits with file lists and messages. Then
+  stop.
+
+`.claude/settings.json` also blocks the usual forms of these commands. It cannot
+catch every form, so these rules apply even when a command is not blocked.
+
 ## Rules
 
-- Never commit, push, switch branches or run `gh`. The owner commits with
-  GitHub Desktop.
 - The owner is new to Rust. Keep code simple, and comment on why, not what.
 - The app has no network access and no telemetry. All data stays on the device.
 - Never open a real disk or delete a real user file. Tests use memory or temp
